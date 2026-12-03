@@ -1,0 +1,107 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TEC Reports</title><link rel="icon" href="icon-192.png"><link rel="stylesheet" href="common.css">
+<style>
+.panel{max-width:1200px;margin:20px auto;background:#fff;border:1px solid #ecd5e1;border-radius:14px;padding:20px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}
+.grid label{font-weight:bold;display:block;margin-bottom:4px}.grid input,.grid select{width:100%;padding:10px;border:1px solid #ccc;border-radius:8px;box-sizing:border-box}
+button.b{padding:10px 14px;margin:6px 6px 6px 0;border-radius:8px;cursor:pointer;border:1px solid #bb005c;background:#bb005c;color:#fff;font-weight:700}
+button.b.alt{background:#fff;color:#7d0040}button.b:disabled{opacity:.5;cursor:not-allowed}
+.tablewrap{overflow:auto;max-height:60vh;border:1px solid #ecd5e1;border-radius:10px}table{border-collapse:collapse;width:100%;font-size:13px}
+td,th{padding:8px;border-bottom:1px solid #eee;white-space:nowrap;text-align:left}th{position:sticky;top:0;background:#7d0040;color:#fff}
+.status{padding:10px;background:#f8e4ef;border-radius:8px;margin:12px 0}.card2{border:1px solid #ecd5e1;border-radius:12px;padding:14px;margin:14px 0;background:#fbf1f6}
+.card2 h2{margin:0 0 8px;font-size:18px;color:#7d0040}
+</style></head><body><div class="panel">
+<h1>Gate Reports</h1>
+<p><a href="admin.html">Admin</a> · <a href="students.html">Student Master</a> · <a href="./">Home</a></p>
+
+<div class="card2"><h2>📅 Daily report</h2>
+  <div class="grid"><div><label for="dDate">Date</label><input type="date" id="dDate"></div></div>
+  <button class="b" id="dXlsx">⬇ Download Excel (.xlsx)</button><button class="b alt" id="dCsv">⬇ Download CSV</button>
+</div>
+<div class="card2"><h2>🗓 Monthly report</h2>
+  <div class="grid"><div><label for="mMonth">Month</label><input type="month" id="mMonth"></div></div>
+  <button class="b" id="mXlsx">⬇ Download Excel (.xlsx)</button><button class="b alt" id="mCsv">⬇ Download CSV</button>
+</div>
+<div class="small" style="color:#7a6571">Excel has separate sheets: Summary, Gate logs (Date and Time in separate columns), and day-wise / student-wise or department-wise tables.</div>
+
+<h2 style="margin-top:26px">🔎 Custom filtered records</h2>
+<div class="grid">
+  <div><label>From date</label><input type="date" id="from"></div><div><label>To date</label><input type="date" id="to"></div>
+  <div><label>Student search</label><input id="student" placeholder="Name / register / barcode"></div>
+  <div><label>Direction</label><select id="direction"><option value="">All</option><option>IN</option><option>OUT</option></select></div>
+  <div><label>Department</label><input id="department"></div><div><label>Year</label><input id="year" placeholder="1st Year"></div>
+  <div><label>Gate</label><input id="gate"></div><div><label>Method</label><select id="method"><option value="">All</option><option>SCAN</option><option>MANUAL</option></select></div>
+</div>
+<div><button class="b" id="fetchBtn">Fetch records</button><button class="b alt" id="todayBtn">Today</button><button class="b alt" id="exportBtn" disabled>Download filtered CSV</button><button class="b alt" id="clearBtn">Clear</button></div>
+<div class="status" id="status">Choose a report above, or fetch filtered records.</div>
+<div class="tablewrap"><table><thead id="head"></thead><tbody id="body"></tbody></table></div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="supabase-config.js"></script><script src="supabase-api.js"></script><script src="auth.js" data-role="admin"></script>
+<script>
+const $ = id => document.getElementById(id);
+const call = (action, extra = {}) => TEC_SUPABASE_API(Object.assign({ action }, extra));
+const status = s => { $('status').textContent = s; };
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const csvCell = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+function save(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1500); }
+const pretty = h => String(h).replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+
+const p2 = n => String(n).padStart(2, '0'), now = new Date();
+$('mMonth').value = now.getFullYear() + '-' + p2(now.getMonth() + 1);
+$('dDate').value = $('mMonth').value + '-' + p2(now.getDate());
+
+async function getReport(kind) {
+  const v = kind === 'daily' ? $('dDate').value : $('mMonth').value;
+  if (!v) { status('Please choose a ' + (kind === 'daily' ? 'date' : 'month') + '.'); return null; }
+  status('Preparing ' + kind + ' report…');
+  const r = await call(kind === 'daily' ? 'generateDailyReport' : 'generateMonthlyReport', kind === 'daily' ? { date: v } : { month: v });
+  if (!r.ok) { status(r.message || 'Could not generate the report.'); return null; }
+  return r;
+}
+function reportCsv(r) {
+  const L = [[r.title], ['Period', r.period], ['Generated', r.generatedAt], []];
+  r.summary.forEach(s => L.push(s)); L.push([]);
+  r.tables.forEach(t => { L.push([t.title], t.headers.map(pretty)); t.rows.forEach(x => L.push(x)); L.push([]); });
+  return '\uFEFF' + L.map(l => l.map(csvCell).join(',')).join('\r\n');
+}
+function reportXlsx(r) {
+  const wb = XLSX.utils.book_new();
+  const sum = [[r.title], ['Period', r.period], ['Generated', r.generatedAt], []].concat(r.summary);
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(sum), 'Summary');
+  r.tables.forEach(t => {
+    const ws = XLSX.utils.aoa_to_sheet([t.headers.map(pretty)].concat(t.rows));
+    ws['!cols'] = t.headers.map(h => ({ wch: Math.max(10, Math.min(28, String(h).length + 4)) }));
+    XLSX.utils.book_append_sheet(wb, ws, t.title.replace(/[\\\/?*\[\]:]/g, '').slice(0, 31));
+  });
+  return wb;
+}
+async function download(kind, fmt) {
+  if (fmt === 'xlsx' && typeof XLSX === 'undefined') { status('Excel library could not load (check internet). Use CSV instead.'); return; }
+  const r = await getReport(kind); if (!r) return;
+  const name = 'TEC_' + (kind === 'daily' ? 'Daily' : 'Monthly') + '_Gate_Report_' + r.period;
+  if (fmt === 'xlsx') XLSX.writeFile(reportXlsx(r), name + '.xlsx');
+  else save(new Blob([reportCsv(r)], { type: 'text/csv;charset=utf-8' }), name + '.csv');
+  status(r.title + ' for ' + r.period + ' downloaded (' + r.summary[0][1] + ' scans).');
+}
+$('dXlsx').onclick = () => download('daily', 'xlsx'); $('dCsv').onclick = () => download('daily', 'csv');
+$('mXlsx').onclick = () => download('monthly', 'xlsx'); $('mCsv').onclick = () => download('monthly', 'csv');
+
+/* ---- custom filtered table ---- */
+let records = [];
+const fields = ['date', 'time', 'register_no', 'student_name', 'department', 'year', 'hostel_status', 'institution', 'direction', 'gate', 'scanned_by', 'activity', 'reason', 'remarks', 'books_taken', 'books_returned', 'method'];
+async function fetchRows() {
+  status('Fetching…');
+  const f = { fromDate: $('from').value, toDate: $('to').value, student: $('student').value.trim(), direction: $('direction').value, department: $('department').value.trim(), year: $('year').value.trim(), gate: $('gate').value.trim(), method: $('method').value };
+  const r = await call('queryLogs', { filters: f });
+  if (!r.ok) return status(r.message || 'Fetch failed');
+  records = r.logs || []; render(); $('exportBtn').disabled = !records.length; status(records.length + ' records loaded.');
+}
+function render() {
+  $('head').innerHTML = '<tr>' + fields.map(x => '<th>' + pretty(x) + '</th>').join('') + '</tr>';
+  $('body').innerHTML = records.slice(0, 2000).map(r => '<tr>' + fields.map(k => '<td>' + esc(r[k] ?? '') + '</td>').join('') + '</tr>').join('');
+}
+$('fetchBtn').onclick = fetchRows;
+$('todayBtn').onclick = () => { const d = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }); $('from').value = d; $('to').value = d; fetchRows(); };
+$('exportBtn').onclick = () => save(new Blob(['\uFEFF' + [fields.map(pretty).join(','), ...records.map(r => fields.map(k => csvCell(r[k])).join(','))].join('\r\n')], { type: 'text/csv;charset=utf-8' }), 'TEC_Gate_Filtered_' + new Date().toISOString().slice(0, 10) + '.csv');
+$('clearBtn').onclick = () => { ['from', 'to', 'student', 'direction', 'department', 'year', 'gate', 'method'].forEach(x => $(x).value = ''); records = []; $('head').innerHTML = ''; $('body').innerHTML = ''; $('exportBtn').disabled = true; status('Filters cleared.'); };
+</script></body></html>

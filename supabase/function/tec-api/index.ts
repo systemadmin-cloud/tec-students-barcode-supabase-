@@ -1,0 +1,491 @@
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+
+/* ------------------------------------------------------------------ */
+/*  Basics                                                             */
+/* ------------------------------------------------------------------ */
+const cors = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization,apikey,content-type,x-region',
+  'Access-Control-Allow-Methods': 'POST,OPTIONS',
+};
+const out = (x: unknown, status = 200) =>
+  new Response(JSON.stringify(x), { status, headers: { ...cors, 'Content-Type': 'application/json' } });
+
+const nowISO = () => new Date().toISOString();
+const TZ = 'Asia/Kolkata';
+const fmtDate = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' });
+const fmtTime = new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
+const istDate = (v: unknown) => (v ? fmtDate.format(new Date(v as string)) : '');
+const istTime = (v: unknown) => (v ? fmtTime.format(new Date(v as string)) : '');
+const indiaDay = () => fmtDate.format(new Date());
+const withIST = (x: any) => ({ ...x, date: istDate(x.timestamp), time: istTime(x.timestamp) });
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/* Run slow work (Google Sheets mirror) AFTER the response has been sent.
+   EdgeRuntime.waitUntil keeps the worker alive until the promise settles. */
+declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void } | undefined;
+const background = (p: Promise<unknown>) => {
+  const safe = p.catch((e) => console.error('background task failed:', e));
+  try { EdgeRuntime!.waitUntil(safe); } catch (_) { /* local dev: runs un-awaited */ }
+};
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/* ------------------------------------------------------------------ */
+/*  Authentication (password -> signed token)                          */
+/*  Secrets: ADMIN_PASSWORD, STAFF_PASSWORD, TOKEN_SECRET              */
+/* ------------------------------------------------------------------ */
+const SESSION_MS = 12 * 60 * 60 * 1000;
+const enc = new TextEncoder();
+const b64u = (buf: ArrayBuffer | Uint8Array) =>
+  btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const b64uStr = (s: string) => b64u(enc.encode(s));
+const fromB64uStr = (s: string) =>
+  new TextDecoder().decode(Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0)));
+
+async function hmac(secret: string, data: string) {
+  const key = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return b64u(await crypto.subtle.sign('HMAC', key, enc.encode(data)));
+}
+async function safeEqual(a: string, b: string) {
+  const [x, y] = await Promise.all([hmac('cmp', a), hmac('cmp', b)]);
+  let d = x.length ^ y.length;
+  for (let i = 0; i < Math.min(x.length, y.length); i++) d |= x.charCodeAt(i) ^ y.charCodeAt(i);
+  return d === 0;
+}
+type Session = { r: 'admin' | 'staff'; n: string; e: number };
+async function issueToken(s: Session, secret: string) {
+  const body = b64uStr(JSON.stringify(s));
+  return body + '.' + (await hmac(secret, body));
+}
+async function verifyToken(token: unknown, secret: string): Promise<Session | null> {
+  try {
+    const [body, sig] = String(token || '').split('.');
+    if (!body || !sig || !(await safeEqual(sig, await hmac(secret, body)))) return null;
+    const s = JSON.parse(fromB64uStr(body)) as Session;
+    return s.e > Date.now() && (s.r === 'admin' || s.r === 'staff') ? s : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+const PUBLIC_ACTIONS = new Set(['ping', 'login', 'getPendingOutingCount']);
+const STAFF_ACTIONS = new Set([
+  'whoami', 'scan', 'manualEntry', 'getStudent', 'getContact', 'outingStatus',
+  'getSettings', 'createOuting', 'generateDailyReport', 'generateMonthlyReport',
+  'queryLogs', 'studentMaster', /* Gate Reports + Student Master pages: staff or admin */
+]);
+/* Everything else (dashboard, permissions, approvals, settings save, sync) is admin only. */
+
+/* ------------------------------------------------------------------ */
+/*  Small helpers                                                      */
+/* ------------------------------------------------------------------ */
+const mask = (v: unknown) => (v ? '••••••' + String(v).slice(-4) : 'Not available');
+const studentView = (s: any) => ({
+  barcode: s.barcode_id, reg: s.register_no, name: s.student_name, gender: s.gender, dept: s.department,
+  year: s.year, hostel: s.hostel_status, inst: s.institution, status: s.card_status,
+  mobileMasked: mask(s.student_mobile), parentMasked: mask(s.parent_mobile),
+});
+const countBy = <T,>(arr: T[], fn: (x: T) => string) => {
+  const m = new Map<string, T[]>();
+  arr.forEach((x) => { const k = fn(x); (m.get(k) || m.set(k, []).get(k)!).push(x); });
+  return m;
+};
+
+Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
+  if (req.method !== 'POST') return out({ ok: false, message: 'Use POST.' }, 405);
+  try {
+    const p = await req.json();
+    const url = Deno.env.get('SUPABASE_URL');
+    const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+    if (!url || !serviceKey) return out({ ok: false, message: 'Server configuration is incomplete. Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY.' }, 500);
+    const db = createClient(url, serviceKey, { auth: { persistSession: false } });
+    const action = String(p.action || '');
+    const code = String(p.code || p.barcode || p.outing?.barcode || '').trim();
+    const tokenSecret = Deno.env.get('TOKEN_SECRET') || '';
+
+    const audit = async (actor: string, act: string, target: string, details: Record<string, unknown> = {}) => {
+      try { await db.from('system_audit').insert({ actor_id: actor, action: act, target_id: target, details }); } catch (_) { /* never block */ }
+    };
+
+    /* ---------- public actions ---------- */
+    if (action === 'ping') return out({ ok: true, backend: 'Supabase', time: nowISO() });
+    if (action === 'getPendingOutingCount') {
+      const { count, error } = await db.from('outing_requests').select('request_id', { count: 'exact', head: true }).eq('status', 'PENDING');
+      if (error) throw error;
+      return out({ ok: true, pendingCount: count || 0 });
+    }
+    if (action === 'login') {
+      const role = p.role === 'admin' ? 'admin' : 'staff';
+      const expected = Deno.env.get(role === 'admin' ? 'ADMIN_PASSWORD' : 'STAFF_PASSWORD') || '';
+      if (!expected || !tokenSecret) return out({ ok: false, message: 'Server not configured: set ADMIN_PASSWORD, STAFF_PASSWORD and TOKEN_SECRET in Edge Function secrets.' }, 500);
+      const name = String(p.name || '').trim().slice(0, 40) || (role === 'admin' ? 'Admin' : 'Staff');
+      if (!(await safeEqual(String(p.password || ''), expected))) {
+        await sleep(800);
+        await audit(name, 'LOGIN_FAILED', role, {});
+        return out({ ok: false, code: 'BAD_PASSWORD', message: 'Wrong password.' }, 401);
+      }
+      const session: Session = { r: role, n: name, e: Date.now() + SESSION_MS };
+      await audit(name, 'LOGIN', role, {});
+      return out({ ok: true, role, name, token: await issueToken(session, tokenSecret), expiresAt: session.e });
+    }
+
+    /* ---------- everything below needs a valid session ---------- */
+    if (!tokenSecret) return out({ ok: false, message: 'Server not configured: TOKEN_SECRET missing.' }, 500);
+    const session = await verifyToken(p.token || p.staffToken, tokenSecret);
+    if (!session) return out({ ok: false, code: 'AUTH', message: 'Please log in again.' }, 401);
+    if (session.r !== 'admin' && !STAFF_ACTIONS.has(action)) return out({ ok: false, code: 'FORBIDDEN', message: 'Admin login required for this action.' }, 403);
+    const actor = session.n;
+    if (action === 'whoami') return out({ ok: true, role: session.r, name: session.n, expiresAt: session.e });
+
+    /* ---------- shared data helpers ---------- */
+    const studentFor = async (c: string) => {
+      const clean = c.trim().replace(/[(),]/g, '');
+      const reg = clean.toUpperCase().startsWith('STU') ? clean.slice(3) : clean;
+      const { data, error } = await db.from('students').select('*').or(`barcode_id.eq.${clean},register_no.eq.${clean},register_no.eq.${reg}`).limit(1);
+      if (error) throw error;
+      return data?.[0] || null;
+    };
+    const studentsByBarcode = async (ids: string[]) => {
+      const map = new Map<string, any>();
+      const uniq = [...new Set(ids.filter(Boolean))];
+      for (let i = 0; i < uniq.length; i += 150) {
+        const { data } = await db.from('students').select('*').in('barcode_id', uniq.slice(i, i + 150));
+        (data || []).forEach((s: any) => map.set(s.barcode_id, s));
+      }
+      return map;
+    };
+    /* Supabase returns max 1000 rows per request, so page through. build() must return a fresh, ordered query. */
+    const fetchAll = async (build: () => any, max = 50000) => {
+      const size = 1000; const rows: any[] = [];
+      for (let from = 0; from < max; from += size) {
+        const { data, error } = await build().range(from, from + size - 1);
+        if (error) throw error;
+        rows.push(...(data || []));
+        if (!data || data.length < size) break;
+      }
+      return rows;
+    };
+
+    /* ---------- Google Sheets mirror ---------- */
+    const postMirror = async (payload: Record<string, unknown>) => {
+      const mirrorUrl = Deno.env.get('GOOGLE_SHEETS_WEBAPP_URL'); const token = Deno.env.get('GOOGLE_SHEETS_TOKEN');
+      if (!mirrorUrl || !token) throw new Error('Sheets mirror is not configured (GOOGLE_SHEETS_WEBAPP_URL / GOOGLE_SHEETS_TOKEN).');
+      const response = await fetch(mirrorUrl, {
+        method: 'POST', redirect: 'follow', headers: { 'content-type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ ...payload, token }), signal: AbortSignal.timeout(15000),
+      });
+      const body = await response.text(); let parsed: any;
+      try { parsed = JSON.parse(body); } catch { parsed = { ok: false, error: body.slice(0, 300) }; }
+      if (!response.ok || parsed.ok === false) throw new Error(parsed.error || `Sheets HTTP ${response.status}`);
+    };
+    const markLogs = async (ids: string[], ok: boolean, err: string | null) => {
+      if (!ids.length) return;
+      await db.from('gate_logs').update({ sheets_synced: ok, sheets_sync_error: err }).in('id', ids);
+    };
+    const enqueueAndMirror = async (entityType: string, entityId: string, mirrorAction: string, payload: Record<string, unknown>) => {
+      const { data: q, error: qErr } = await db.from('sheets_sync_queue')
+        .upsert({ entity_type: entityType, entity_id: entityId, action: mirrorAction, payload, status: 'PENDING', updated_at: nowISO() }, { onConflict: 'entity_type,entity_id,action' })
+        .select().maybeSingle();
+      if (qErr) return { synced: false, error: 'Could not queue Sheets mirror: ' + qErr.message };
+      try {
+        await postMirror(payload);
+        if (q?.id) await db.from('sheets_sync_queue').update({ status: 'DONE', attempts: (q.attempts || 0) + 1, last_error: null, updated_at: nowISO() }).eq('id', q.id);
+        if (entityType === 'gate_logs') await markLogs([entityId], true, null);
+        return { synced: true };
+      } catch (e) {
+        if (q?.id) await db.from('sheets_sync_queue').update({ status: 'FAILED', attempts: (q.attempts || 0) + 1, last_error: String(e), updated_at: nowISO() }).eq('id', q.id);
+        if (entityType === 'gate_logs') await markLogs([entityId], false, String(e).slice(0, 300));
+        return { synced: false, queued: true, error: String(e) };
+      }
+    };
+
+    /* ---------- log filters (IST aware) ---------- */
+    const logFilters = (q: any, f: any) => {
+      if (DATE_RE.test(f.fromDate || '')) q = q.gte('timestamp', `${f.fromDate}T00:00:00+05:30`);
+      if (DATE_RE.test(f.toDate || '')) q = q.lt('timestamp', new Date(Date.parse(`${f.toDate}T00:00:00+05:30`) + 86400000).toISOString());
+      if (f.direction) q = q.eq('direction', f.direction);
+      if (f.department) q = q.eq('department', f.department);
+      if (f.year) q = q.eq('year', f.year);
+      if (f.gate) q = q.ilike('gate', '%' + String(f.gate).replace(/[%,()]/g, ' ') + '%');
+      if (f.activity) q = q.eq('activity', f.activity);
+      if (f.reason) q = q.ilike('reason', '%' + String(f.reason).replace(/[%,()]/g, ' ') + '%');
+      if (f.method) q = q.eq('method', f.method);
+      if (f.student) { const t = String(f.student).replace(/[%,()]/g, ' '); q = q.or(`student_name.ilike.%${t}%,register_no.ilike.%${t}%,barcode_id.ilike.%${t}%`); }
+      return q;
+    };
+
+    /* ================= STUDENT LOOKUP ================= */
+    if (action === 'getStudent') {
+      const s = await studentFor(code);
+      if (!s) return out({ ok: true, found: false, message: 'Student not found.' });
+      return out({ ok: true, found: true, student: studentView(s) });
+    }
+    if (action === 'getContact') {
+      const s = await studentFor(code);
+      if (!s) return out({ ok: false, message: 'Student not found.' });
+      await audit(actor, 'PHONE_VIEWED', s.barcode_id, { student: s.register_no });
+      return out({ ok: true, mobile: s.student_mobile || '', parentMobile: s.parent_mobile || '' });
+    }
+
+    /* ================= SCAN / MANUAL ENTRY ================= */
+    if (action === 'scan' || action === 'manualEntry') {
+      /* ROUND 1 (parallel): student lookup and warden setting do not depend on each other. */
+      const [s, settingRes] = await Promise.all([
+        studentFor(code),
+        db.from('system_settings').select('value').eq('key', 'warden').maybeSingle(),
+      ]);
+      if (!s) return out({ ok: false, found: false, message: 'Student not found.' });
+      const st = studentView(s);
+      if (String(s.card_status || 'ACTIVE').toUpperCase() !== 'ACTIVE') return out({ ok: false, student: st, message: 'Inactive card. Contact the administrator.' });
+
+      let direction = String(p.direction || '').toUpperCase();
+      let needAuto = false;
+      if (action === 'manualEntry') direction = String(p.direction || 'IN').toUpperCase();
+      else if (['IN', 'OUT'].includes(String(p.mode || '').toUpperCase())) direction = String(p.mode).toUpperCase();
+      else if (!['IN', 'OUT'].includes(direction)) needAuto = true;
+
+      const ws = settingRes.data?.value || {};
+      const wardenOn = !!ws.wardenEnabled && String(s.hostel_status || '').toLowerCase().includes('hostel');
+      const wardenApplies = (d: string) => wardenOn && (ws.wardenScope === 'BOTH' || ws.wardenScope === d);
+      const fetchOuting = (d: string) => db.from('outing_requests').select('*').eq('barcode_id', s.barcode_id).eq('request_type', d).order('created_at', { ascending: false }).limit(1);
+
+      /* ROUND 2 (parallel): ONE gate_logs query serves both the 10-second duplicate check and the
+         auto IN/OUT decision; the outing request is prefetched when the direction is already known. */
+      const [lastRes, outingRes] = await Promise.all([
+        db.from('gate_logs').select('id,timestamp,direction').eq('barcode_id', s.barcode_id).order('timestamp', { ascending: false }).limit(1),
+        !needAuto && wardenApplies(direction) ? fetchOuting(direction) : Promise.resolve(null),
+      ]);
+      if (lastRes.error) throw lastRes.error;
+      const last = lastRes.data?.[0];
+      if (last && Date.now() - new Date(last.timestamp).getTime() < 10000) return out({ ok: false, duplicate: true, student: st, message: 'This student was scanned in the last 10 seconds.' });
+
+      if (needAuto) {
+        const dayStart = new Date(indiaDay() + 'T00:00:00+05:30').getTime();
+        const lastToday = last && new Date(last.timestamp).getTime() >= dayStart ? last : null;
+        direction = lastToday ? (lastToday.direction === 'IN' ? 'OUT' : 'IN') : (String(p.autoStart || 'OUT').toUpperCase() === 'IN' ? 'IN' : 'OUT');
+      }
+      if (!['IN', 'OUT'].includes(direction)) return out({ ok: false, student: st, message: 'Direction must be IN or OUT.' });
+
+      /* Optional hostel warden approval (only hostel students, only when enabled) */
+      if (wardenApplies(direction)) {
+        const requests = (outingRes ?? await fetchOuting(direction)).data;
+        let request = requests?.[0];
+        if (!request || ['REJECTED', 'RETURNED', 'CANCELLED'].includes(String(request.status))) {
+          const created = { request_id: 'OUT-' + crypto.randomUUID().slice(0, 8), barcode_id: s.barcode_id, register_no: s.register_no, student_name: s.student_name, department: s.department, reason: 'Gate scan permission request', destination: '', requested_departure: nowISO(), expected_return: null, request_type: direction, status: 'PENDING', remarks: 'Automatically created by gate scanner' };
+          const { data: newRequest, error: createError } = await db.from('outing_requests').insert(created).select().single();
+          if (createError) throw createError;
+          request = newRequest;
+          background(enqueueAndMirror('outing_requests', String(request.request_id), 'outingMirror', { action: 'outingMirror', row: request }));
+        }
+        if (request.status === 'PENDING') return out({ ok: false, pending: true, student: st, message: 'Warden permission requested. Wait for approval, then scan the ID again.' });
+        if (request.status !== 'APPROVED') return out({ ok: false, student: st, message: 'Warden permission is not approved.' });
+      }
+
+      /* ROUND 3: save the scan */
+      const row = {
+        barcode_id: s.barcode_id, register_no: s.register_no, student_name: s.student_name, gender: s.gender, department: s.department,
+        year: s.year, hostel_status: s.hostel_status, institution: s.institution, direction, gate: p.gate || 'Main Gate',
+        scanned_by: actor || p.device || 'Scanner', device_id: p.device || null, activity: p.activity || 'Gate Entry',
+        reason: p.reason || null, remarks: p.remarks || null, books_taken: Number(p.booksTaken || 0), books_returned: Number(p.booksReturned || 0),
+        method: action === 'manualEntry' ? 'MANUAL' : (p.method || 'SCAN'), activity_type: p.activityType || null,
+      };
+      const { data: log, error } = await db.from('gate_logs').insert(row).select().single();
+      if (error) return out({ ok: false, student: st, message: error.message });
+
+      /* Google Sheets mirror runs AFTER the response (queue + Apps Script + status updates).
+         If it fails, gate_logs.sheets_synced stays false and retrySheetsSync / backfillSheets pick it up. */
+      const mAction = action === 'manualEntry' ? 'manualMirror' : 'scanMirror';
+      background(enqueueAndMirror('gate_logs', String(log.id), mAction, { action: mAction, row: withIST(log) }));
+      return out({
+        ok: true, student: st, direction,
+        timestamp: new Date(log.timestamp).toLocaleString('en-IN', { timeZone: TZ }),
+        message: ' Saved.',
+        sheetsSynced: false, sheetsQueued: true,
+      });
+    }
+
+    /* ================= REPORTS ================= */
+    if (action === 'generateDailyReport' || action === 'generateMonthlyReport') {
+      const daily = action === 'generateDailyReport';
+      let build: () => any; let period: string;
+      if (daily) {
+        const d = String(p.date || '');
+        if (!DATE_RE.test(d)) return out({ ok: false, message: 'Provide date as YYYY-MM-DD.' });
+        period = d;
+        build = () => db.from('gate_logs').select('*').eq('scan_day', d).order('timestamp').order('id');
+      } else {
+        const m = String(p.month || '');
+        if (!/^\d{4}-\d{2}$/.test(m)) return out({ ok: false, message: 'Provide month as YYYY-MM.' });
+        const [y, mo] = m.split('-').map(Number);
+        const next = new Date(Date.UTC(y, mo, 1)); const nextDay = `${next.getUTCFullYear()}-${String(next.getUTCMonth() + 1).padStart(2, '0')}-01`;
+        period = m;
+        build = () => db.from('gate_logs').select('*').gte('scan_day', `${m}-01`).lt('scan_day', nextDay).order('timestamp').order('id');
+      }
+      const logs = (await fetchAll(build)).map(withIST);
+      const cols = ['date', 'time', 'register_no', 'student_name', 'gender', 'department', 'year', 'hostel_status', 'institution', 'direction', 'gate', 'scanned_by', 'method', 'activity', 'reason', 'remarks', 'books_taken', 'books_returned', 'barcode_id'];
+      const ins = (a: any[]) => a.filter((x) => x.direction === 'IN').length;
+      const outs = (a: any[]) => a.filter((x) => x.direction === 'OUT').length;
+      const uniq = (a: any[]) => new Set(a.map((x) => x.barcode_id)).size;
+      const summary: [string, number][] = [['Total scans', logs.length], ['IN', ins(logs)], ['OUT', outs(logs)], ['Unique students', uniq(logs)], ['Manual entries', logs.filter((x) => x.method === 'MANUAL').length]];
+      const tables: { title: string; headers: string[]; rows: unknown[][] }[] = [];
+      if (daily) {
+        const byDept = countBy(logs, (x) => x.department || '-');
+        tables.push({ title: 'Department-wise summary', headers: ['department', 'in', 'out', 'unique_students'], rows: [...byDept].sort().map(([k, a]) => [k, ins(a), outs(a), uniq(a)]) });
+      } else {
+        const byDay = countBy(logs, (x) => x.date);
+        tables.push({ title: 'Day-wise summary', headers: ['date', 'total_scans', 'in', 'out', 'unique_students'], rows: [...byDay].sort().map(([k, a]) => [k, a.length, ins(a), outs(a), uniq(a)]) });
+        const byStu = countBy(logs, (x) => x.barcode_id);
+        tables.push({ title: 'Student-wise summary', headers: ['register_no', 'student_name', 'department', 'year', 'days_present', 'in', 'out'], rows: [...byStu.values()].map((a) => [a[0].register_no, a[0].student_name, a[0].department, a[0].year, new Set(a.map((x) => x.date)).size, ins(a), outs(a)]).sort((a, b) => String(a[0]).localeCompare(String(b[0]))) });
+      }
+      tables.unshift({ title: 'Gate logs', headers: cols, rows: logs.map((x) => cols.map((k) => x[k] ?? '')) });
+      return out({ ok: true, title: daily ? 'Daily Gate Report' : 'Monthly Gate Report', period, generatedAt: new Date().toLocaleString('en-IN', { timeZone: TZ }), summary, tables });
+    }
+
+    /* ================= ADMIN ONLY BELOW ================= */
+    if (action === 'queryLogs') {
+      const rows = await fetchAll(() => logFilters(db.from('gate_logs').select('*'), p.filters || {}).order('timestamp', { ascending: false }).order('id'), 20000);
+      return out({ ok: true, logs: rows.map(withIST), total: rows.length });
+    }
+    if (action === 'getDashboard') {
+      const today = indiaDay();
+      const logs = await fetchAll(() => db.from('gate_logs').select('*').eq('scan_day', today).order('timestamp', { ascending: false }).order('id'), 20000);
+      const latest = new Map<string, any>();
+      logs.forEach((x) => { if (!latest.has(x.barcode_id)) latest.set(x.barcode_id, x); });
+      const activeOutRaw = [...latest.values()].filter((x) => x.direction === 'OUT');
+      const recentRaw = logs.slice(0, 30);
+      const stu = await studentsByBarcode([...activeOutRaw, ...recentRaw].map((x) => x.barcode_id));
+      const masks = (x: any) => { const s = stu.get(x.barcode_id) || {}; return { mobileMasked: mask(s.student_mobile), parentMasked: mask(s.parent_mobile) }; };
+      const pending = (await db.from('sheets_sync_queue').select('id', { count: 'exact', head: true }).neq('status', 'DONE')).count || 0;
+      return out({
+        ok: true, today, pendingSheetsSync: pending,
+        dashboard: {
+          todayTotal: logs.length, todayIn: logs.filter((x) => x.direction === 'IN').length, todayOut: logs.filter((x) => x.direction === 'OUT').length,
+          gatesToday: new Set(logs.map((x) => x.gate)).size,
+          activeOut: activeOutRaw.map((x) => ({ name: x.student_name, registerNo: x.register_no, department: x.department, timestamp: x.timestamp, gate: x.gate, durationMinutes: Math.max(0, Math.round((Date.now() - new Date(x.timestamp).getTime()) / 60000)), barcode: x.barcode_id, ...masks(x) })),
+          recentEvents: recentRaw.map((x) => ({ timestamp: x.timestamp, name: x.student_name, registerNo: x.register_no, direction: x.direction, gate: x.gate, method: x.method, activity: x.activity, barcode: x.barcode_id, ...masks(x) })),
+        },
+      });
+    }
+    if (action === 'searchStudents' || action === 'studentMaster') {
+      const f = p.filters || {};
+      const rows = await fetchAll(() => {
+        let q = db.from('students').select('*').order('student_name').order('barcode_id');
+        if (p.query) { const t = String(p.query).replace(/[%,()]/g, ' '); q = q.or(`student_name.ilike.%${t}%,register_no.ilike.%${t}%,barcode_id.ilike.%${t}%`); }
+        if (f.department) q = q.eq('department', f.department);
+        if (f.year) q = q.eq('year', f.year);
+        if (f.hostel) q = q.eq('hostel_status', f.hostel);
+        if (f.institution) q = q.eq('institution', f.institution);
+        if (f.cardStatus) q = q.eq('card_status', f.cardStatus);
+        return q;
+      }, action === 'searchStudents' ? 50 : 5000);
+      const masked = (r: any) => ({ ...r, student_mobile: mask(r.student_mobile), parent_mobile: mask(r.parent_mobile) });
+      /* Staff see the full list but phone numbers stay masked; admin sees everything. */
+      return out({ ok: true, students: action === 'searchStudents' ? rows.map(studentView) : (session.r === 'admin' ? rows : rows.map(masked)), total: rows.length });
+    }
+    if (action === 'createOuting') {
+      const x = p.outing || {}; const s = await studentFor(x.barcode || code);
+      if (!s) return out({ ok: false, message: 'Student not found.' });
+      const row = { request_id: 'OUT-' + crypto.randomUUID().slice(0, 8), barcode_id: s.barcode_id, register_no: s.register_no, student_name: s.student_name, department: s.department, reason: x.reason || '', destination: x.destination || '', requested_departure: x.requestedDeparture || null, expected_return: x.expectedReturn || null, remarks: x.remarks || '', request_type: x.type || 'OUT', status: 'PENDING' };
+      const { data, error } = await db.from('outing_requests').insert(row).select().single();
+      if (error) return out({ ok: false, message: error.message });
+      const sync = await enqueueAndMirror('outing_requests', row.request_id, 'outingMirror', { action: 'outingMirror', row: data });
+      return out({ ok: true, outing: data, sheetsSynced: sync.synced });
+    }
+    if (action === 'listOutings') {
+      const { data, error } = await db.from('outing_requests').select('*').order('created_at', { ascending: false }).limit(2000);
+      if (error) return out({ ok: false, message: error.message });
+      const stu = await studentsByBarcode((data || []).map((x: any) => x.barcode_id));
+      return out({
+        ok: true,
+        outings: (data || []).map((x: any) => ({
+          Request_ID: x.request_id, Request_Type: x.request_type, Barcode_ID: x.barcode_id, Register_No: x.register_no, Student_Name: x.student_name,
+          Department: x.department, Reason: x.reason, Destination: x.destination, Requested_Departure: x.requested_departure, Expected_Return: x.expected_return,
+          Status: x.status, Approved_By: x.approved_by, Decision_At: x.decision_at, Actual_Departure: x.actual_departure, Actual_Return: x.actual_return,
+          Mobile_Masked: mask(stu.get(x.barcode_id)?.student_mobile), Parent_Masked: mask(stu.get(x.barcode_id)?.parent_mobile),
+        })),
+      });
+    }
+    if (action === 'updateOuting') {
+      if (!['APPROVED', 'REJECTED', 'RETURNED', 'CANCELLED'].includes(String(p.status))) return out({ ok: false, message: 'Status must be APPROVED, REJECTED, RETURNED or CANCELLED.' });
+      const patch: any = { status: p.status, approved_by: actor, decision_at: nowISO(), remarks: p.remarks || '' };
+      if (p.status === 'RETURNED') patch.actual_return = nowISO();
+      if (p.status === 'APPROVED') patch.actual_departure = nowISO();
+      const { data, error } = await db.from('outing_requests').update(patch).eq('request_id', p.requestId).select().single();
+      if (error) return out({ ok: false, message: error.message });
+      await audit(actor, 'OUTING_' + p.status, String(p.requestId), {});
+      const sync = await enqueueAndMirror('outing_requests', String(data.request_id), 'outingUpdateMirror', { action: 'outingUpdateMirror', row: data });
+      return out({ ok: true, outing: data, sheetsSynced: sync.synced });
+    }
+    if (action === 'outingStatus') {
+      const s = await studentFor(code); if (!s) return out({ ok: true, status: 'NONE' });
+      const { data, error } = await db.from('outing_requests').select('*').eq('barcode_id', s.barcode_id).order('created_at', { ascending: false }).limit(1);
+      if (error) throw error;
+      const x = data?.[0];
+      return out(x ? { ok: true, status: x.status, type: x.request_type, approver: x.approved_by } : { ok: true, status: 'NONE' });
+    }
+    if (action === 'getSettings') {
+      const { data, error } = await db.from('system_settings').select('*').eq('key', 'warden').maybeSingle();
+      if (error) throw error;
+      return out({ ok: true, settings: data?.value || { wardenEnabled: false, wardenScope: 'OUT' } });
+    }
+    if (action === 'saveSettings') {
+      const settings = p.settings || {};
+      const { error } = await db.from('system_settings').upsert({ key: 'warden', value: settings });
+      if (error) throw error;
+      await audit(actor, 'SETTINGS_SAVED', 'warden', settings);
+      await enqueueAndMirror('system_settings', 'warden', 'settingsMirror', { action: 'settingsMirror', settings });
+      return out({ ok: true, settings });
+    }
+    if (action === 'listPermissions') {
+      const { data, error } = await db.from('staff_permissions').select('*').order('name');
+      if (error) throw error;
+      return out({ ok: true, permissions: (data || []).map((x: any) => ({ Staff_ID: x.staff_id, Name: x.name, Email: x.email, Role: x.role, Allowed_Gates: x.allowed_gates, Enabled: x.enabled, Updated_At: x.updated_at })) });
+    }
+    if (action === 'savePermission') {
+      const x = p.permission || {};
+      const row = { staff_id: x.staffId, name: x.name, email: x.email, role: x.role, allowed_gates: x.allowedGates, enabled: x.enabled !== false, updated_at: nowISO() };
+      const { data, error } = await db.from('staff_permissions').upsert(row).select().single();
+      if (error) throw error;
+      await enqueueAndMirror('staff_permissions', String(row.staff_id), 'permissionMirror', { action: 'permissionMirror', row: data });
+      return out({ ok: true, permission: data });
+    }
+    if (action === 'saveFilteredReport') return out({ ok: true, message: 'Filtered report data is queried from Supabase; export it in the browser.' });
+
+    if (action === 'retrySheetsSync') {
+      const { data, error } = await db.from('sheets_sync_queue').select('*').neq('status', 'DONE').order('created_at').limit(100);
+      if (error) throw error;
+      let done = 0;
+      for (const q of data || []) {
+        try {
+          await postMirror(q.payload);
+          await db.from('sheets_sync_queue').update({ status: 'DONE', attempts: q.attempts + 1, last_error: null, updated_at: nowISO() }).eq('id', q.id);
+          if (q.entity_type === 'gate_logs') await markLogs([q.entity_id], true, null);
+          done++;
+        } catch (e) {
+          await db.from('sheets_sync_queue').update({ status: 'FAILED', attempts: q.attempts + 1, last_error: String(e), updated_at: nowISO() }).eq('id', q.id);
+          if (String(e).includes('not configured')) break;
+        }
+      }
+      return out({ ok: true, processed: done, checked: (data || []).length });
+    }
+    /* Push every gate log not yet in Google Sheets (first-time setup / catch-up). */
+    if (action === 'backfillSheets') {
+      const rows = await fetchAll(() => db.from('gate_logs').select('*').eq('sheets_synced', false).order('timestamp').order('id'), 5000);
+      let sent = 0;
+      try {
+        for (let i = 0; i < rows.length; i += 100) {
+          const chunk = rows.slice(i, i + 100);
+          await postMirror({ action: 'bulkGateLogs', rows: chunk.map(withIST) });
+          await markLogs(chunk.map((x) => x.id), true, null);
+          sent += chunk.length;
+        }
+      } catch (e) { return out({ ok: false, sent, total: rows.length, message: String(e) }); }
+      return out({ ok: true, sent, total: rows.length });
+    }
+
+    return out({ ok: false, message: `Action '${action}' not supported.` }, 400);
+  } catch (e) {
+    return out({ ok: false, message: String((e as Error)?.message || e) }, 500);
+  }
+});

@@ -1,0 +1,222 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TEC Warden Dashboard</title><link rel="icon" href="icon-192.png">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#fbf1f6;color:#26121c;font-family:'Nunito Sans',Arial,sans-serif;font-size:14px}
+header{background:#7d0040;color:#fff;padding:14px 16px 10px}header h1{margin:0;font-size:20px}header p{margin:2px 0 0;font-size:12px;opacity:.85}
+.wrap{max-width:1250px;margin:0 auto;padding:12px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}
+.tabs{display:flex;gap:6px;flex-wrap:wrap}.tab{padding:9px 14px;border:1px solid #d9b9ca;background:#fff;border-radius:20px;font-weight:800;color:#7d0040;cursor:pointer}
+.tab.on{background:#bb005c;color:#fff;border-color:#bb005c}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin:10px 0}
+.card{background:#fff;border:1px solid #ecd5e1;border-radius:12px;padding:10px 12px;cursor:pointer}.card b{display:block;font-size:26px;color:#7d0040}.card span{font-size:12px;color:#7a6571}
+.card.out b{color:#d9650a}.card.in b{color:#168a3c}.card.red b{color:#c0002f}
+.filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;background:#fff;border:1px solid #ecd5e1;border-radius:12px;padding:10px}
+.filters label{font-size:11px;font-weight:800;color:#7a6571;display:block;margin-bottom:3px}
+input,select,textarea{width:100%;padding:9px;border:1px solid #d9b9ca;border-radius:8px;font:inherit;background:#fff}
+button.b{padding:9px 13px;border-radius:8px;border:1px solid #bb005c;background:#bb005c;color:#fff;font-weight:800;cursor:pointer}
+button.b.alt{background:#fff;color:#7d0040}button.b.sm{padding:5px 9px;font-size:12px}button.b.red{background:#c0002f;border-color:#c0002f}
+.tablewrap{overflow:auto;max-height:68vh;background:#fff;border:1px solid #ecd5e1;border-radius:12px;margin-top:10px}
+table{border-collapse:collapse;width:100%}th,td{padding:8px 9px;border-bottom:1px solid #f1e3ea;text-align:left;white-space:nowrap}
+th{position:sticky;top:0;background:#7d0040;color:#fff;font-size:12px}td.wrapcell{white-space:normal;min-width:180px;max-width:320px}
+.badge{display:inline-block;padding:3px 9px;border-radius:12px;font-weight:800;font-size:12px}
+.b-out{background:#ffe8d2;color:#b24d00}.b-in{background:#d7f5df;color:#0f6b2d}.b-no{background:#eee;color:#666}.b-blk{background:#ffd9df;color:#a40027}.b-note{background:#e8e3ff;color:#4a35b0}
+.msg{padding:10px;border-radius:8px;margin:8px 0;background:#f8e4ef}.msg.warn{background:#fff1c7}.msg.err{background:#ffd9df;color:#a40027;font-weight:700}
+.modalbg{position:fixed;inset:0;background:rgba(45,10,29,.6);display:none;align-items:center;justify-content:center;padding:14px;z-index:5000}
+.modal{background:#fff;border-radius:14px;padding:16px;width:100%;max-width:480px;max-height:92vh;overflow:auto}
+.modal h3{margin:0 0 4px;color:#7d0040}.chips{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}.chip{border:1px solid #d9b9ca;background:#fbf1f6;border-radius:14px;padding:5px 10px;font-size:12px;cursor:pointer}
+.small{font-size:12px;color:#7a6571}.pill{margin-left:8px;font-size:12px;color:#7a6571}
+</style></head><body>
+<header><h1>🛡 Warden Dashboard</h1><p>Hostel students only · live gate status · remarks and not-permitted rules · <a href="./" style="color:#fff">Home</a></p></header>
+<div class="wrap">
+  <div class="bar">
+    <div class="tabs" id="hostelTabs"></div>
+    <span style="flex:1"></span>
+    <label class="small" for="day">Date</label><input type="date" id="day" style="width:auto">
+    <button class="b alt" id="todayBtn">Today</button><button class="b" id="refreshBtn">↻ Refresh</button>
+    <label class="small"><input type="checkbox" id="live" checked style="width:auto"> Live</label><span class="pill" id="asof"></span>
+  </div>
+  <div id="notice"></div>
+  <div class="cards" id="cards"></div>
+
+  <div class="filters">
+    <div><label>Search name / register no</label><input id="q" placeholder="Type to search"></div>
+    <div><label>Department</label><select id="dept"><option value="">All</option></select></div>
+    <div><label>Year</label><select id="year"><option value="">All</option></select></div>
+    <div><label>Status</label><select id="status"><option value="">All</option><option value="OUT">Currently OUT</option><option value="IN">Currently IN</option><option value="NOT_SCANNED">Not scanned</option></select></div>
+    <div><label>Warden rules</label><select id="rule"><option value="">All</option><option value="BLOCK">Not permitted only</option><option value="REMARK">Has remark</option></select></div>
+    <div id="dirBox" style="display:none"><label>Direction</label><select id="dir"><option value="">All</option><option>IN</option><option>OUT</option></select></div>
+  </div>
+
+  <div class="bar" style="margin-top:12px">
+    <div class="tabs" id="viewTabs">
+      <button class="tab on" data-v="students">Students</button><button class="tab" data-v="events">Movements</button>
+      <button class="tab" data-v="blocked">Blocked attempts</button><button class="tab" data-v="history">Remarks history</button>
+    </div>
+    <span style="flex:1"></span><span class="small" id="count"></span><button class="b alt" id="csvBtn">⬇ CSV</button>
+  </div>
+  <div class="tablewrap"><table><thead id="thead"></thead><tbody id="tbody"></tbody></table></div>
+</div>
+
+<div class="modalbg" id="mbg"><div class="modal">
+  <h3 id="mTitle">Warden remark</h3><div class="small" id="mSub"></div>
+  <div id="mActive" style="margin:10px 0"></div>
+  <label class="small">Remark type</label>
+  <select id="mType"><option value="NOTE">Remark only (does not stop scanning)</option><option value="BLOCK_OUT">Not permitted to go OUT</option><option value="BLOCK_IN">Not permitted to come IN</option><option value="BLOCK_BOTH">Not permitted to go OUT or come IN</option></select>
+  <label class="small" style="margin-top:8px;display:block">Warden remark (shown to security at the gate)</label>
+  <textarea id="mText" rows="3" maxlength="300" placeholder="Reason / instruction"></textarea>
+  <div class="chips" id="mChips"></div>
+  <label class="small">Valid until (optional - leave empty to keep until you lift it)</label><input type="date" id="mUntil">
+  <div id="mMsg" class="small" style="min-height:18px;margin-top:6px"></div>
+  <div style="display:flex;gap:8px;margin-top:8px"><button class="b" id="mSave" style="flex:1">Save</button><button class="b alt" id="mCancel">Cancel</button></div>
+</div></div>
+
+<script src="supabase-config.js"></script><script src="supabase-api.js"></script><script src="auth.js" data-role="warden"></script>
+<script>
+const $ = id => document.getElementById(id);
+const call = (action, extra = {}) => TEC_SUPABASE_API(Object.assign({ action }, extra));
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const GL = { BOYS: 'Boys', GIRLS: 'Girls', OTHER: 'Other' };
+const RL = { BLOCK_OUT: 'No OUT', BLOCK_IN: 'No IN', BLOCK_BOTH: 'No OUT / IN', NOTE: 'Remark' };
+const scope = (TEC_AUTH.role() === 'admin') ? 'ALL' : TEC_AUTH.scope();
+let DATA = null, hostel = scope === 'ALL' ? 'ALL' : scope, view = 'students', HIST = null, timer = null, current = null;
+
+const tabsAvail = scope === 'ALL' ? [['ALL', 'Overall'], ['BOYS', 'Boys hostel'], ['GIRLS', 'Girls hostel']] : [[scope, scope === 'BOYS' ? 'Boys hostel' : 'Girls hostel']];
+$('hostelTabs').innerHTML = tabsAvail.map(t => `<button class="tab${t[0] === hostel ? ' on' : ''}" data-h="${t[0]}">${t[1]}</button>`).join('');
+$('hostelTabs').onclick = e => { const b = e.target.closest('[data-h]'); if (!b) return; hostel = b.dataset.h; [...$('hostelTabs').children].forEach(x => x.classList.toggle('on', x === b)); render(); };
+$('viewTabs').onclick = e => { const b = e.target.closest('[data-v]'); if (!b) return; view = b.dataset.v; [...$('viewTabs').children].forEach(x => x.classList.toggle('on', x === b)); if (view === 'history') loadHistory(); else render(); };
+
+const p2 = n => String(n).padStart(2, '0');
+function indiaToday() { return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }); }
+$('day').value = indiaToday();
+
+async function load(silent) {
+  if (!TEC_AUTH.ok()) return;
+  if (!silent) $('notice').innerHTML = '<div class="msg">Loading…</div>';
+  const r = await call('wardenDashboard', { date: $('day').value });
+  if (!r.ok) { $('notice').innerHTML = '<div class="msg err">' + esc(r.message || 'Could not load data.') + '</div>'; return; }
+  DATA = r;
+  $('notice').innerHTML = r.warning ? '<div class="msg warn">' + esc(r.warning) + '</div>' : '';
+  $('asof').textContent = 'Updated ' + new Date().toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata' });
+  fillSelect('dept', DATA.students.map(s => s.dept)); fillSelect('year', DATA.students.map(s => s.year));
+  render();
+}
+function fillSelect(id, vals) {
+  const el = $(id), keep = el.value, u = [...new Set(vals.filter(Boolean))].sort();
+  el.innerHTML = '<option value="">All</option>' + u.map(v => `<option>${esc(v)}</option>`).join(''); el.value = u.includes(keep) ? keep : '';
+}
+const inHostel = x => hostel === 'ALL' || x.group === hostel;
+function filteredStudents() {
+  const q = $('q').value.trim().toLowerCase(), d = $('dept').value, y = $('year').value, st = $('status').value, ru = $('rule').value;
+  return DATA.students.filter(s => inHostel(s) && (!q || (s.name + ' ' + s.reg).toLowerCase().includes(q)) && (!d || s.dept === d) && (!y || s.year === y) && (!st || s.status === st)
+    && (!ru || (ru === 'BLOCK' ? !!s.block : s.remarks.length > 0)));
+}
+function filteredEvents(list) {
+  const q = $('q').value.trim().toLowerCase(), d = $('dept').value, y = $('year').value, dir = $('dir').value;
+  return list.filter(e => inHostel(e) && (!q || (e.name + ' ' + e.reg).toLowerCase().includes(q)) && (!d || e.dept === d) && (!y || e.year === y) && (!dir || e.direction === dir));
+}
+function render() {
+  if (!DATA) return;
+  const sm = DATA.summary[hostel] || DATA.summary.ALL, blockedN = DATA.blocked.filter(inHostel).length;
+  const dayNote = DATA.day === DATA.today ? 'today' : DATA.day;
+  $('cards').innerHTML =
+    `<div class="card" data-s=""><b>${sm.total}</b><span>Hostel students</span></div>` +
+    `<div class="card out" data-s="OUT"><b>${sm.out}</b><span>Currently OUT (${dayNote})</span></div>` +
+    `<div class="card in" data-s="IN"><b>${sm.in}</b><span>Currently IN (${dayNote})</span></div>` +
+    `<div class="card" data-s="NOT_SCANNED"><b>${sm.notScanned}</b><span>Not scanned ${dayNote}</span></div>` +
+    `<div class="card red" data-r="BLOCK"><b>${sm.restricted}</b><span>Not permitted rules</span></div>` +
+    `<div class="card red" data-v="blocked"><b>${blockedN}</b><span>Blocked attempts ${dayNote}</span></div>`;
+  $('dirBox').style.display = view === 'events' ? '' : 'none';
+  const th = $('thead'), tb = $('tbody'); let rows = [], n = 0;
+  if (view === 'students') {
+    const a = filteredStudents(); n = a.length;
+    th.innerHTML = '<tr><th>#</th><th>Name</th><th>Register no</th><th>Hostel</th><th>Dept</th><th>Year</th><th>Status</th><th>Last movement</th><th>Warden remark</th><th>Action</th></tr>';
+    tb.innerHTML = a.map((s, i) => {
+      const badge = s.status === 'OUT' ? '<span class="badge b-out">OUT</span>' : s.status === 'IN' ? '<span class="badge b-in">IN</span>' : '<span class="badge b-no">No scan</span>';
+      const last = s.lastTime ? esc(s.lastTime) + (s.gate ? ' · ' + esc(s.gate) : '') : '-';
+      const top = s.block || s.remarks[0];
+      const rem = top ? `<span class="badge ${top.restriction === 'NOTE' ? 'b-note' : 'b-blk'}">${esc(RL[top.restriction])}</span> ${esc(top.remark)}${top.validUntil ? ' <span class="small">(till ' + esc(top.validUntil) + ')</span>' : ''}` : '';
+      return `<tr><td>${i + 1}</td><td><b>${esc(s.name)}</b></td><td>${esc(s.reg)}</td><td>${GL[s.group]}</td><td>${esc(s.dept)}</td><td>${esc(s.year)}</td><td>${badge}</td><td>${last}</td><td class="wrapcell">${rem}</td>` +
+        `<td><button class="b sm" data-rm="${esc(s.barcode)}">Remark</button>${s.block ? ` <button class="b sm red" data-lift="${esc(s.block.id)}">Lift</button>` : ''}</td></tr>`;
+    }).join('') || '<tr><td colspan="10">No students match the filters.</td></tr>';
+  } else if (view === 'events') {
+    const a = filteredEvents(DATA.events); n = a.length;
+    th.innerHTML = '<tr><th>Time</th><th>Name</th><th>Register no</th><th>Hostel</th><th>Dept</th><th>Year</th><th>Direction</th><th>Gate</th><th>Scanned by</th></tr>';
+    tb.innerHTML = a.map(e => `<tr><td>${esc(e.time)}</td><td><b>${esc(e.name)}</b></td><td>${esc(e.reg)}</td><td>${GL[e.group]}</td><td>${esc(e.dept)}</td><td>${esc(e.year)}</td><td><span class="badge ${e.direction === 'IN' ? 'b-in' : 'b-out'}">${esc(e.direction)}</span></td><td>${esc(e.gate)}</td><td>${esc(e.by)}</td></tr>`).join('') || '<tr><td colspan="9">No movements for this date.</td></tr>';
+  } else if (view === 'blocked') {
+    const a = filteredEvents(DATA.blocked.map(x => Object.assign({}, x))); n = a.length;
+    th.innerHTML = '<tr><th>Time</th><th>Name</th><th>Register no</th><th>Hostel</th><th>Dept</th><th>Tried to go</th><th>Rule</th><th>Warden remark</th><th>Gate</th></tr>';
+    tb.innerHTML = a.map(e => `<tr><td>${esc(e.time)}</td><td><b>${esc(e.name)}</b></td><td>${esc(e.reg)}</td><td>${GL[e.group]}</td><td>${esc(e.dept)}</td><td><span class="badge b-blk">${esc(e.direction)}</span></td><td>${esc(RL[e.restriction] || '')}</td><td class="wrapcell">${esc(e.remark)}</td><td>${esc(e.gate)}</td></tr>`).join('') || '<tr><td colspan="9">No blocked attempts for this date.</td></tr>';
+  } else {
+    renderHistory(); return;
+  }
+  $('count').textContent = n + ' shown';
+}
+$('cards').onclick = e => {
+  const c = e.target.closest('.card'); if (!c) return;
+  if (c.dataset.v) { view = c.dataset.v; [...$('viewTabs').children].forEach(x => x.classList.toggle('on', x.dataset.v === view)); }
+  else { view = 'students'; [...$('viewTabs').children].forEach(x => x.classList.toggle('on', x.dataset.v === 'students')); if ('s' in c.dataset) { $('status').value = c.dataset.s; $('rule').value = ''; } if (c.dataset.r) { $('rule').value = c.dataset.r; $('status').value = ''; } }
+  render();
+};
+['q', 'dept', 'year', 'status', 'rule', 'dir'].forEach(id => $(id).addEventListener('input', () => { if (view === 'history') renderHistory(); else render(); }));
+
+/* ---- remarks history ---- */
+async function loadHistory() {
+  $('tbody').innerHTML = '<tr><td>Loading…</td></tr>';
+  const r = await call('listWardenRemarks', {});
+  if (!r.ok) { $('tbody').innerHTML = '<tr><td>' + esc(r.message || 'Could not load') + '</td></tr>'; return; }
+  HIST = r.remarks; renderHistory();
+}
+function renderHistory() {
+  if (!HIST) { loadHistory(); return; }
+  const q = $('q').value.trim().toLowerCase();
+  const a = HIST.filter(x => inHostel(x) && (!q || (x.name + ' ' + x.reg).toLowerCase().includes(q))); 
+  $('dirBox').style.display = 'none';
+  $('thead').innerHTML = '<tr><th>Date</th><th>Name</th><th>Register no</th><th>Hostel</th><th>Type</th><th>Remark</th><th>Valid till</th><th>Status</th><th>By</th><th></th></tr>';
+  $('tbody').innerHTML = a.map(x => `<tr><td>${esc(new Date(x.createdAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }))}</td><td><b>${esc(x.name)}</b></td><td>${esc(x.reg)}</td><td>${GL[x.group]}</td>` +
+    `<td><span class="badge ${x.restriction === 'NOTE' ? 'b-note' : 'b-blk'}">${esc(RL[x.restriction])}</span></td><td class="wrapcell">${esc(x.remark)}</td><td>${esc(x.validUntil || '-')}</td>` +
+    `<td>${x.active ? '<span class="badge b-in">Active</span>' : '<span class="badge b-no">' + (x.liftedBy ? 'Lifted' : 'Expired') + '</span>'}</td><td>${esc(x.by)}</td><td>${x.active ? `<button class="b sm red" data-lift="${esc(x.id)}">${x.restriction === 'NOTE' ? 'Clear' : 'Lift'}</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="10">No remarks yet.</td></tr>';
+  $('count').textContent = a.length + ' shown';
+}
+
+/* ---- remark / not-permitted modal ---- */
+const CHIPS = ['Fees pending - parent must meet warden', 'Parent permission required', 'Late return - not allowed to go out', 'Medical leave - rest in hostel', 'Disciplinary action', 'Allowed with warden permission'];
+$('mChips').innerHTML = CHIPS.map(c => `<span class="chip">${esc(c)}</span>`).join('');
+$('mChips').onclick = e => { if (e.target.classList.contains('chip')) $('mText').value = e.target.textContent; };
+function openModal(barcode) {
+  current = DATA.students.find(s => s.barcode === barcode); if (!current) return;
+  $('mTitle').textContent = current.name; $('mSub').textContent = current.reg + ' · ' + GL[current.group] + ' hostel · ' + current.dept + ' · ' + current.year;
+  $('mActive').innerHTML = current.remarks.length ? '<div class="small"><b>Active now:</b></div>' + current.remarks.map(r => `<div style="margin:4px 0"><span class="badge ${r.restriction === 'NOTE' ? 'b-note' : 'b-blk'}">${esc(RL[r.restriction])}</span> ${esc(r.remark)} <button class="b sm red" data-lift="${esc(r.id)}">${r.restriction === 'NOTE' ? 'Clear' : 'Lift'}</button></div>`).join('') : '';
+  $('mType').value = 'BLOCK_OUT'; $('mText').value = ''; $('mUntil').value = ''; $('mUntil').min = indiaToday(); $('mMsg').textContent = ''; $('mbg').style.display = 'flex';
+}
+$('mCancel').onclick = () => { $('mbg').style.display = 'none'; };
+$('mSave').onclick = async () => {
+  const text = $('mText').value.trim(); if (!text) { $('mMsg').textContent = 'Please write the remark.'; return; }
+  $('mSave').disabled = true; $('mMsg').textContent = 'Saving…';
+  const r = await call('saveWardenRemark', { barcode: current.barcode, restriction: $('mType').value, remark: text, validUntil: $('mUntil').value });
+  $('mSave').disabled = false;
+  if (!r.ok) { $('mMsg').textContent = r.message || 'Could not save.'; return; }
+  $('mbg').style.display = 'none'; HIST = null; load(true);
+};
+async function lift(id) {
+  if (!confirm('Remove this warden remark / rule?')) return;
+  const r = await call('liftWardenRestriction', { id });
+  if (!r.ok) { alert(r.message || 'Could not update.'); return; }
+  $('mbg').style.display = 'none'; HIST = null; await load(true); if (view === 'history') loadHistory();
+}
+document.addEventListener('click', e => {
+  const rm = e.target.closest('[data-rm]'); if (rm) return openModal(rm.dataset.rm);
+  const lf = e.target.closest('[data-lift]'); if (lf) lift(lf.dataset.lift);
+});
+$('mbg').addEventListener('click', e => { if (e.target === $('mbg')) $('mbg').style.display = 'none'; });
+
+/* ---- toolbar ---- */
+$('refreshBtn').onclick = () => { HIST = null; load(); if (view === 'history') loadHistory(); };
+$('todayBtn').onclick = () => { $('day').value = indiaToday(); load(); };
+$('day').onchange = () => load();
+function tick() { if (timer) clearInterval(timer); timer = setInterval(() => { if ($('live').checked && DATA && $('day').value === DATA.today && document.visibilityState === 'visible' && $('mbg').style.display !== 'flex') load(true); }, 15000); }
+$('csvBtn').onclick = () => {
+  const rows = [...document.querySelectorAll('#thead tr, #tbody tr')].map(tr => [...tr.children].map(td => '"' + td.innerText.replace(/"/g, '""').replace(/\s+/g, ' ').trim() + '"').join(','));
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\uFEFF' + rows.join('\r\n')], { type: 'text/csv;charset=utf-8' }));
+  a.download = 'TEC_Warden_' + view + '_' + hostel + '_' + $('day').value + '.csv'; document.body.appendChild(a); a.click(); a.remove();
+};
+if (TEC_AUTH.ok()) { load(); tick(); }
+</script></body></html>

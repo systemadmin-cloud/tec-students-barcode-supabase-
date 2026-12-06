@@ -21,3 +21,6 @@ alter table public.app_users enable row level security;
 -- No policies on purpose: only the Edge Function (service role) can read/write.
 
 create index if not exists system_audit_time_idx on public.system_audit (timestamp desc);
+
+-- Refresh PostgREST so the new table is usable immediately (no "schema cache" error).
+notify pgrst, 'reload schema';

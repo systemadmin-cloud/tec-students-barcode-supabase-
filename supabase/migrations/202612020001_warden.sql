@@ -42,3 +42,6 @@ create index if not exists warden_blocked_day_idx on public.warden_blocked_attem
 alter table public.warden_remarks enable row level security;
 alter table public.warden_blocked_attempts enable row level security;
 -- No policies on purpose: only the Edge Function (service role) can read/write.
+
+-- Refresh PostgREST so the new tables are usable immediately.
+notify pgrst, 'reload schema';

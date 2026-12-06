@@ -1,11 +1,12 @@
 /* Password login for every page (phone scanner, security desk, admin, reports, student master).
    Usage:  <script src="auth.js" data-role="staff"></script>   staff OR admin may open the page
            <script src="auth.js" data-role="admin"></script>   admin only
+           <script src="auth.js" data-role="warden"></script>  warden (all / boys / girls hostel) OR admin
    Load it AFTER supabase-config.js and supabase-api.js. */
 window.TEC_AUTH = (function () {
   const KEY = 'tecSession';
   const tag = document.currentScript;
-  const need = (tag && tag.dataset.role) === 'admin' ? 'admin' : 'staff';
+  const need = ['admin', 'warden'].includes(tag && tag.dataset.role) ? tag.dataset.role : 'staff';
 
   function load() {
     try {
@@ -16,7 +17,18 @@ window.TEC_AUTH = (function () {
   }
   function save(s) { try { localStorage.setItem(KEY, JSON.stringify(s)); } catch (_) {} }
   function clear() { try { localStorage.removeItem(KEY); } catch (_) {} }
-  function allowed(s) { return !!s && (need === 'staff' || s.role === 'admin'); }
+  function allowed(s) {
+    if (!s) return false;
+    if (s.role === 'admin') return true;
+    if (need === 'warden') return s.role === 'warden';
+    if (need === 'staff') return s.role === 'staff';
+    return false;
+  }
+  const ROLE_OPTIONS = {
+    staff: [['staff', 'Shared password - Staff'], ['admin', 'Shared password - Admin']],
+    admin: [['admin', 'Shared password - Admin']],
+    warden: [['warden', 'Shared password - Warden (all hostels)'], ['warden_boys', 'Shared password - Boys hostel warden'], ['warden_girls', 'Shared password - Girls hostel warden'], ['admin', 'Shared password - Admin']]
+  };
 
   const css = `
   #tecLogin{position:fixed;inset:0;z-index:99999;background:rgba(45,10,29,.92);display:flex;align-items:center;justify-content:center;padding:16px;font-family:'Nunito Sans',Arial,sans-serif}
@@ -37,34 +49,40 @@ window.TEC_AUTH = (function () {
     const d = document.createElement('div'); d.id = 'tecLogin';
     d.innerHTML = '<form id="tecLoginForm" autocomplete="on">' +
       '<h2>🔐 Login</h2><p>Thangavelu Engineering College · Gate System</p>' +
-      '<label for="tecRole">Login as</label><select id="tecRole"><option value="staff">Staff (scanner / security desk)</option><option value="admin">Admin (dashboard / reports)</option></select>' +
-      '<label for="tecName">Your name</label><input id="tecName" type="text" autocomplete="name" placeholder="e.g. Murugan (security)">' +
+      '<label for="tecRole">Login with</label><select id="tecRole"><option value="user">👤 My account (username)</option>' + ROLE_OPTIONS[need].map(o => '<option value="' + o[0] + '">' + o[1] + '</option>').join('') + '</select>' +
+      '<div id="tecUserBox"><label for="tecUser">Username</label><input id="tecUser" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="e.g. murugan"></div>' +
+      '<div id="tecNameBox"><label for="tecName">Your name</label><input id="tecName" type="text" autocomplete="name" placeholder="e.g. Murugan (security)"></div>' +
       '<label for="tecPass">Password</label><div class="pw"><input id="tecPass" type="password" autocomplete="current-password" placeholder="Enter password" required><button type="button" id="tecEye" aria-label="Show password">👁</button></div>' +
       '<button class="go" id="tecGo" type="submit">Login</button><div class="msg" id="tecMsg"></div></form>';
     document.body.appendChild(d);
     const role = document.getElementById('tecRole'), pass = document.getElementById('tecPass');
-    if (need === 'admin') { role.value = 'admin'; role.querySelector('[value=staff]').disabled = true; }
-    try { document.getElementById('tecName').value = localStorage.getItem('tecLastName') || ''; } catch (_) {}
+    const userBox = document.getElementById('tecUserBox'), nameBox = document.getElementById('tecNameBox'), userIn = document.getElementById('tecUser');
+    const syncMode = () => { const u = role.value === 'user'; userBox.style.display = u ? '' : 'none'; nameBox.style.display = u ? 'none' : ''; try { localStorage.setItem('tecLoginMode', role.value); } catch (_) {} };
+    try { const m = localStorage.getItem('tecLoginMode'); if (m && [...role.options].some(o => o.value === m)) role.value = m; userIn.value = localStorage.getItem('tecLastUser') || ''; document.getElementById('tecName').value = localStorage.getItem('tecLastName') || ''; } catch (_) {}
+    role.onchange = syncMode; syncMode();
     document.getElementById('tecEye').onclick = () => { pass.type = pass.type === 'password' ? 'text' : 'password'; };
     document.getElementById('tecLoginForm').onsubmit = async ev => {
       ev.preventDefault();
       const go = document.getElementById('tecGo'); go.disabled = true; setMsg('Checking…');
-      const r = await window.TEC_SUPABASE_API({ action: 'login', role: role.value, name: document.getElementById('tecName').value.trim(), password: pass.value });
+      const body = role.value === 'user'
+        ? { action: 'login', username: userIn.value.trim(), password: pass.value }
+        : { action: 'login', role: role.value, name: document.getElementById('tecName').value.trim(), password: pass.value };
+      const r = await window.TEC_SUPABASE_API(body);
       go.disabled = false;
       if (!r || !r.ok) { setMsg((r && r.message) || 'Login failed.', true); pass.select(); return; }
-      try { localStorage.setItem('tecLastName', r.name); } catch (_) {}
-      save({ token: r.token, role: r.role, name: r.name, exp: r.expiresAt });
+      try { localStorage.setItem('tecLastName', role.value === 'user' ? (localStorage.getItem('tecLastName') || '') : r.name); if (r.username) localStorage.setItem('tecLastUser', r.username); } catch (_) {}
+      save({ token: r.token, role: r.role, scope: r.scope || 'ALL', name: r.name, username: r.username || '', exp: r.expiresAt });
       location.reload();
     };
     if (note) setMsg(note, true);
-    setTimeout(() => pass.focus(), 50);
+    setTimeout(() => (role.value === 'user' && !userIn.value ? userIn : pass).focus(), 50);
   }
   function setMsg(t, err) { const m = document.getElementById('tecMsg'); if (m) { m.textContent = t; m.className = 'msg' + (err ? ' err' : ''); } }
 
   function showBar(s) {
     if (document.getElementById('tecBar')) return;
     const b = document.createElement('div'); b.id = 'tecBar';
-    b.innerHTML = '👤 ' + s.name.replace(/[<>&"]/g, '') + ' (' + s.role + ')<button type="button">Logout</button>';
+    b.innerHTML = '👤 ' + s.name.replace(/[<>&"]/g, '') + ' (' + s.role + (s.role === 'warden' && s.scope && s.scope !== 'ALL' ? ' - ' + s.scope.toLowerCase() : '') + ')<button type="button">Logout</button>';
     b.querySelector('button').onclick = () => { clear(); location.reload(); };
     const add = () => { const st = document.createElement('style'); st.textContent = css; document.head.appendChild(st); document.body.appendChild(b); };
     document.body ? add() : document.addEventListener('DOMContentLoaded', add);
@@ -75,6 +93,7 @@ window.TEC_AUTH = (function () {
     token: () => { const s = load(); return s ? s.token : ''; },
     session: load,
     role: () => { const s = load(); return s ? s.role : ''; },
+    scope: () => { const s = load(); return s ? (s.scope || 'ALL') : 'ALL'; },
     ok: () => allowed(load()),
     expired: () => { const had = !!load(); clear(); showLogin(had ? 'Session expired. Please log in again.' : ''); },
     logout: () => { clear(); location.reload(); }
@@ -83,7 +102,7 @@ window.TEC_AUTH = (function () {
   function boot() {
     const s = load();
     if (!allowed(s)) {
-      showLogin(s ? 'This page needs an Admin login.' : '');
+      showLogin(s ? 'This login cannot open this page. Please log in with the correct role.' : '');
       return;
     }
     showBar(s);

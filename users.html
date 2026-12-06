@@ -1,0 +1,171 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TEC Users and Activity</title><link rel="icon" href="icon-192.png">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#fbf1f6;color:#26121c;font-family:'Nunito Sans',Arial,sans-serif;font-size:14px}
+header{background:#7d0040;color:#fff;padding:14px 16px 10px}header h1{margin:0;font-size:20px}header p{margin:2px 0 0;font-size:12px;opacity:.9}header a{color:#fff}
+.wrap{max-width:1200px;margin:0 auto;padding:12px}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}.tab{padding:9px 14px;border:1px solid #d9b9ca;background:#fff;border-radius:20px;font-weight:800;color:#7d0040;cursor:pointer}.tab.on{background:#bb005c;color:#fff;border-color:#bb005c}
+.card{background:#fff;border:1px solid #ecd5e1;border-radius:12px;padding:14px;margin:10px 0}.card h2{margin:0 0 8px;font-size:17px;color:#7d0040}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}
+label{display:block;font-size:12px;font-weight:800;color:#7a6571;margin-bottom:3px}
+input,select,textarea{width:100%;padding:10px;border:1px solid #d9b9ca;border-radius:8px;font:inherit;background:#fff}
+button.b{padding:10px 14px;border-radius:8px;border:1px solid #bb005c;background:#bb005c;color:#fff;font-weight:800;cursor:pointer}
+button.b.alt{background:#fff;color:#7d0040}button.b.red{background:#c0002f;border-color:#c0002f}button.b.sm{padding:5px 10px;font-size:12px}button.b:disabled{opacity:.5}
+.tablewrap{overflow:auto;max-height:65vh;background:#fff;border:1px solid #ecd5e1;border-radius:12px;margin-top:8px}
+table{border-collapse:collapse;width:100%}th,td{padding:8px 9px;border-bottom:1px solid #f1e3ea;text-align:left;white-space:nowrap}th{position:sticky;top:0;background:#7d0040;color:#fff;font-size:12px}td.wrapcell{white-space:normal;min-width:200px;max-width:380px;word-break:break-word}
+.badge{display:inline-block;padding:3px 9px;border-radius:12px;font-weight:800;font-size:12px}.ok{background:#d7f5df;color:#0f6b2d}.off{background:#eee;color:#666}.lock{background:#ffd9df;color:#a40027}.role{background:#e8e3ff;color:#4a35b0}
+.msg{padding:10px;border-radius:8px;margin:8px 0;background:#f8e4ef}.msg.err{background:#ffd9df;color:#a40027;font-weight:700}.msg.good{background:#d7f5df;color:#0f6b2d}
+.modalbg{position:fixed;inset:0;background:rgba(45,10,29,.6);display:none;align-items:center;justify-content:center;padding:14px;z-index:5000}.modal{background:#fff;border-radius:14px;padding:16px;width:100%;max-width:460px;max-height:92vh;overflow:auto}
+.row{display:flex;gap:8px;align-items:end}.row>div{flex:1}.small{font-size:12px;color:#7a6571}.hidden{display:none}
+.cred{font-family:Consolas,monospace;background:#fff8d6;border:1px dashed #c9a400;border-radius:8px;padding:10px;margin-top:8px;white-space:pre-wrap}
+</style></head><body>
+<header><h1>👥 Users and Activity</h1><p>Create logins for staff and wardens, see who did what · <a href="admin">Admin dashboard</a> · <a href="reports.html">Reports</a> · <a href="warden.html">Warden dashboard</a></p></header>
+<div class="wrap">
+  <div class="tabs" id="tabs"><button class="tab on" data-t="users">Users</button><button class="tab" data-t="audit">Login and activity log</button><button class="tab" data-t="scans">Gate logs by user</button></div>
+
+  <div id="pg-users">
+    <div class="card"><h2>➕ Create a login</h2>
+      <div class="grid">
+        <div><label>Full name</label><input id="cName" placeholder="e.g. Murugan (Security)"></div>
+        <div><label>Username (small letters, no spaces)</label><input id="cUser" placeholder="e.g. murugan" autocapitalize="none" spellcheck="false"></div>
+        <div><label>Role</label><select id="cRole"><option value="staff">Staff - scanner, security desk, reports, student master</option><option value="warden">Warden - warden dashboard only</option><option value="admin">Admin - everything</option></select></div>
+        <div id="cScopeBox" class="hidden"><label>Warden of</label><select id="cScope"><option value="ALL">All hostels</option><option value="BOYS">Boys hostel</option><option value="GIRLS">Girls hostel</option></select></div>
+        <div><label>Password (minimum 8 characters)</label><div class="row"><div><input id="cPass" type="text" autocomplete="off" placeholder="Type or generate"></div><button class="b alt" id="cGen" type="button">Generate</button></div></div>
+      </div>
+      <div style="margin-top:10px"><button class="b" id="cSave">Create login</button></div>
+      <div id="cMsg"></div>
+    </div>
+    <div class="card"><h2>All logins</h2><div class="small">Shared passwords (set as Supabase secrets) still work. To stop using a shared password, remove that secret.</div>
+      <div class="tablewrap"><table><thead><tr><th>Name</th><th>Username</th><th>Role</th><th>Hostel</th><th>Status</th><th>Last login</th><th>Created by</th><th></th></tr></thead><tbody id="uBody"></tbody></table></div>
+    </div>
+  </div>
+
+  <div id="pg-audit" class="hidden">
+    <div class="card"><h2>Login and activity log</h2><div class="small">Logins, wrong-password attempts, student phone views, warden remarks and decisions, setting changes and user changes.</div>
+      <div class="grid" style="margin-top:8px">
+        <div><label>From date</label><input type="date" id="aFrom"></div><div><label>To date</label><input type="date" id="aTo"></div>
+        <div><label>User (name or username)</label><input id="aActor" list="userList" placeholder="All users"></div>
+        <div><label>Activity</label><select id="aAct"><option value="">All</option><option value="LOGIN">Logins (LOGIN)</option><option value="LOGIN_FAILED">Wrong passwords (LOGIN_FAILED)</option><option value="PHONE_VIEWED">Phone numbers viewed</option><option value="WARDEN_">Warden remarks and decisions</option><option value="OUTING_">Outing decisions</option><option value="USER_">User changes</option><option value="SETTINGS">Setting changes</option></select></div>
+      </div>
+      <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap"><button class="b" id="aGo">Show</button><button class="b alt" id="aToday">Today</button><button class="b alt" data-csv="aBody,aHead">⬇ CSV</button><span class="small" id="aCount" style="align-self:center"></span></div>
+    </div>
+    <div class="tablewrap"><table><thead id="aHead"></thead><tbody id="aBody"></tbody></table></div>
+  </div>
+
+  <div id="pg-scans" class="hidden">
+    <div class="card"><h2>Gate logs by user</h2><div class="small">Every IN/OUT with the login that scanned it.</div>
+      <div class="grid" style="margin-top:8px">
+        <div><label>From date</label><input type="date" id="sFrom"></div><div><label>To date</label><input type="date" id="sTo"></div>
+        <div><label>Scanned by</label><input id="sBy" list="userList" placeholder="All users"></div>
+        <div><label>Student (name / register no)</label><input id="sStu"></div>
+        <div><label>Direction</label><select id="sDir"><option value="">All</option><option>IN</option><option>OUT</option></select></div>
+      </div>
+      <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap"><button class="b" id="sGo">Show</button><button class="b alt" id="sToday">Today</button><button class="b alt" data-csv="sBody,sHead">⬇ CSV</button><span class="small" id="sCount" style="align-self:center"></span></div>
+    </div>
+    <div class="tablewrap"><table><thead id="sHead"></thead><tbody id="sBody"></tbody></table></div>
+  </div>
+</div>
+<datalist id="userList"></datalist>
+
+<div class="modalbg" id="mbg"><div class="modal">
+  <h3 id="eTitle" style="margin:0 0 8px;color:#7d0040"></h3>
+  <div class="grid" style="grid-template-columns:1fr">
+    <div><label>Full name</label><input id="eName"></div>
+    <div><label>Role</label><select id="eRole"><option value="staff">Staff</option><option value="warden">Warden</option><option value="admin">Admin</option></select></div>
+    <div id="eScopeBox" class="hidden"><label>Warden of</label><select id="eScope"><option value="ALL">All hostels</option><option value="BOYS">Boys hostel</option><option value="GIRLS">Girls hostel</option></select></div>
+    <div><label><input type="checkbox" id="eEnabled" style="width:auto"> Account active (untick to block login)</label></div>
+    <div id="eLockBox" class="hidden"><label><input type="checkbox" id="eUnlock" style="width:auto"> Unlock this account (too many wrong passwords)</label></div>
+    <div><label>New password (leave empty to keep the old one)</label><div class="row"><div><input id="ePass" type="text" autocomplete="off" placeholder="Minimum 8 characters"></div><button class="b alt" id="eGen" type="button">Generate</button></div></div>
+  </div>
+  <div class="small" style="margin-top:6px">Changing the password, role or active status logs that user out within about 30 seconds.</div>
+  <div id="eMsg" class="small" style="min-height:18px;margin-top:6px"></div>
+  <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap"><button class="b" id="eSave">Save</button><button class="b alt" id="eCancel">Cancel</button><span style="flex:1"></span><button class="b red" id="eDelete">Delete user</button></div>
+</div></div>
+
+<script src="supabase-config.js"></script><script src="supabase-api.js"></script><script src="auth.js" data-role="admin"></script>
+<script>
+const $ = id => document.getElementById(id);
+const call = (action, extra = {}) => TEC_SUPABASE_API(Object.assign({ action }, extra));
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const SC = { ALL: 'All hostels', BOYS: 'Boys hostel', GIRLS: 'Girls hostel' }, RL = { staff: 'Staff', warden: 'Warden', admin: 'Admin' };
+let USERS = [], ME = '', editing = null;
+const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+const fmt = v => v ? new Date(v).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) : '-';
+
+$('tabs').onclick = e => { const b = e.target.closest('[data-t]'); if (!b) return; [...$('tabs').children].forEach(x => x.classList.toggle('on', x === b));
+  ['users', 'audit', 'scans'].forEach(t => $('pg-' + t).classList.toggle('hidden', t !== b.dataset.t)); if (b.dataset.t === 'audit' && !$('aBody').children.length) $('aGo').click(); if (b.dataset.t === 'scans' && !$('sBody').children.length) $('sToday').click(); };
+
+function gen() { const c = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'; const a = new Uint32Array(10); crypto.getRandomValues(a); return [...a].map(x => c[x % c.length]).join('') + '#' + (10 + a[0] % 90); }
+$('cGen').onclick = () => { $('cPass').value = gen(); }; $('eGen').onclick = () => { $('ePass').value = gen(); };
+$('cRole').onchange = () => $('cScopeBox').classList.toggle('hidden', $('cRole').value !== 'warden');
+$('eRole').onchange = () => $('eScopeBox').classList.toggle('hidden', $('eRole').value !== 'warden');
+const note = (id, t, cls) => { $(id).innerHTML = t ? '<div class="msg ' + (cls || '') + '">' + t + '</div>' : ''; };
+
+async function loadUsers() {
+  const r = await call('listUsers');
+  if (!r.ok) { $('uBody').innerHTML = '<tr><td colspan="8"><div class="msg err">' + esc(r.message || 'Could not load users') + '</div></td></tr>'; return; }
+  USERS = r.users; ME = r.me;
+  $('userList').innerHTML = USERS.map(u => '<option value="' + esc(u.displayName) + '">' + esc(u.username) + '</option>').join('');
+  $('uBody').innerHTML = USERS.map(u => `<tr><td><b>${esc(u.displayName)}</b>${u.id === ME ? ' <span class="small">(you)</span>' : ''}</td><td>${esc(u.username)}</td><td><span class="badge role">${RL[u.role]}</span></td><td>${u.role === 'warden' ? SC[u.scope] || 'All hostels' : '-'}</td>` +
+    `<td>${u.locked ? '<span class="badge lock">Locked</span>' : u.enabled ? '<span class="badge ok">Active</span>' : '<span class="badge off">Disabled</span>'}</td><td>${esc(fmt(u.lastLoginAt))}</td><td>${esc(u.createdBy)}</td><td><button class="b sm" data-edit="${esc(u.id)}">Edit</button></td></tr>`).join('') || '<tr><td colspan="8">No personal logins yet. Create the first one above.</td></tr>';
+}
+$('cSave').onclick = async () => {
+  const body = { username: $('cUser').value.trim(), displayName: $('cName').value.trim(), role: $('cRole').value, scope: $('cScope').value, password: $('cPass').value };
+  if (!body.displayName || !body.username || !body.password) return note('cMsg', 'Please fill name, username and password.', 'err');
+  $('cSave').disabled = true; const r = await call('createUser', body); $('cSave').disabled = false;
+  if (!r.ok) return note('cMsg', esc(r.message || 'Could not create.'), 'err');
+  $('cMsg').innerHTML = '<div class="msg good">Login created. Give these details to the user (the password cannot be seen again):</div><div class="cred" id="credBox">Name: ' + esc(body.displayName) + '\nUsername: ' + esc(body.username) + '\nPassword: ' + esc(body.password) + '\nRole: ' + RL[body.role] + (body.role === 'warden' ? ' (' + SC[body.scope] + ')' : '') + '\nLogin page: ' + location.origin + '/</div><button class="b alt sm" id="copyCred" style="margin-top:6px">Copy</button>';
+  $('copyCred').onclick = () => { navigator.clipboard && navigator.clipboard.writeText($('credBox').innerText); $('copyCred').textContent = 'Copied'; };
+  ['cName', 'cUser', 'cPass'].forEach(i => $(i).value = ''); loadUsers();
+};
+document.addEventListener('click', e => { const b = e.target.closest('[data-edit]'); if (b) openEdit(b.dataset.edit); });
+function openEdit(id) {
+  editing = USERS.find(u => u.id === id); if (!editing) return;
+  $('eTitle').textContent = editing.displayName + ' (' + editing.username + ')'; $('eName').value = editing.displayName; $('eRole').value = editing.role; $('eScope').value = editing.scope || 'ALL';
+  $('eScopeBox').classList.toggle('hidden', editing.role !== 'warden'); $('eEnabled').checked = editing.enabled; $('ePass').value = ''; $('eUnlock').checked = false;
+  $('eLockBox').classList.toggle('hidden', !editing.locked); $('eMsg').textContent = ''; $('eDelete').style.display = editing.id === ME ? 'none' : ''; $('mbg').style.display = 'flex';
+}
+$('eCancel').onclick = () => { $('mbg').style.display = 'none'; };
+$('mbg').onclick = e => { if (e.target === $('mbg')) $('mbg').style.display = 'none'; };
+$('eSave').onclick = async () => {
+  const body = { id: editing.id, displayName: $('eName').value.trim(), role: $('eRole').value, scope: $('eScope').value, enabled: $('eEnabled').checked, unlock: $('eUnlock').checked };
+  if ($('ePass').value) body.password = $('ePass').value;
+  $('eSave').disabled = true; $('eMsg').textContent = 'Saving…'; const r = await call('updateUser', body); $('eSave').disabled = false;
+  if (!r.ok) { $('eMsg').textContent = r.message || 'Could not save.'; return; }
+  const pw = body.password ? '\nNew password: ' + body.password + ' (share it with the user)' : ''; $('mbg').style.display = 'none'; await loadUsers();
+  if (pw) note('cMsg', 'Password changed for <b>' + esc(editing.username) + '</b>.<div class="cred">Username: ' + esc(editing.username) + pw.replace(/</g, '&lt;') + '</div>', 'good');
+};
+$('eDelete').onclick = async () => {
+  if (!confirm('Delete ' + editing.displayName + ' permanently? They will be logged out. Their past logs stay.')) return;
+  const r = await call('deleteUser', { id: editing.id }); if (!r.ok) { $('eMsg').textContent = r.message || 'Could not delete.'; return; } $('mbg').style.display = 'none'; loadUsers();
+};
+
+/* ---- activity log ---- */
+$('aHead').innerHTML = '<tr><th>Date</th><th>Time</th><th>User</th><th>Activity</th><th>Target</th><th>Details</th></tr>';
+$('aGo').onclick = async () => {
+  $('aBody').innerHTML = '<tr><td colspan="6">Loading…</td></tr>';
+  const actor = $('aActor').value.trim(); const m = USERS.find(u => u.displayName === actor);
+  const r = await call('listAudit', { filters: { fromDate: $('aFrom').value, toDate: $('aTo').value, actor: m ? m.username : actor, action: $('aAct').value } });
+  if (!r.ok) { $('aBody').innerHTML = '<tr><td colspan="6">' + esc(r.message || 'Failed') + '</td></tr>'; return; }
+  $('aCount').textContent = r.total + ' records';
+  $('aBody').innerHTML = r.logs.map(x => `<tr><td>${esc(x.date)}</td><td>${esc(x.time)}</td><td>${esc(x.actor)}</td><td><b>${esc(x.action)}</b></td><td>${esc(x.target)}</td><td class="wrapcell">${esc(x.details)}</td></tr>`).join('') || '<tr><td colspan="6">No activity found.</td></tr>';
+};
+$('aToday').onclick = () => { $('aFrom').value = today(); $('aTo').value = today(); $('aGo').click(); };
+
+/* ---- gate logs by user ---- */
+$('sHead').innerHTML = '<tr><th>Date</th><th>Time</th><th>Student</th><th>Register no</th><th>Dept</th><th>Year</th><th>Direction</th><th>Gate</th><th>Scanned by</th><th>Method</th></tr>';
+$('sGo').onclick = async () => {
+  $('sBody').innerHTML = '<tr><td colspan="10">Loading…</td></tr>';
+  const by = $('sBy').value.trim(); const m = USERS.find(u => u.displayName === by);
+  const r = await call('queryLogs', { filters: { fromDate: $('sFrom').value, toDate: $('sTo').value, scannedBy: m ? m.displayName : by, student: $('sStu').value.trim(), direction: $('sDir').value } });
+  if (!r.ok) { $('sBody').innerHTML = '<tr><td colspan="10">' + esc(r.message || 'Failed') + '</td></tr>'; return; }
+  $('sCount').textContent = r.total + ' records' + (r.total > 3000 ? ' (first 3000 shown, use CSV filters to narrow)' : '');
+  $('sBody').innerHTML = r.logs.slice(0, 3000).map(x => `<tr><td>${esc(x.date)}</td><td>${esc(x.time)}</td><td><b>${esc(x.student_name)}</b></td><td>${esc(x.register_no)}</td><td>${esc(x.department)}</td><td>${esc(x.year)}</td><td>${esc(x.direction)}</td><td>${esc(x.gate)}</td><td>${esc(x.scanned_by)}</td><td>${esc(x.method)}</td></tr>`).join('') || '<tr><td colspan="10">No gate logs found.</td></tr>';
+};
+$('sToday').onclick = () => { $('sFrom').value = today(); $('sTo').value = today(); $('sGo').click(); };
+
+document.addEventListener('click', e => { const b = e.target.closest('[data-csv]'); if (!b) return; const [body, head] = b.dataset.csv.split(',');
+  const rows = [...document.querySelectorAll('#' + head + ' tr, #' + body + ' tr')].map(tr => [...tr.children].map(td => '"' + td.innerText.replace(/"/g, '""').replace(/\s+/g, ' ').trim() + '"').join(','));
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\uFEFF' + rows.join('\r\n')], { type: 'text/csv;charset=utf-8' })); a.download = 'TEC_' + body + '_' + today() + '.csv'; document.body.appendChild(a); a.click(); a.remove(); });
+
+if (TEC_AUTH.ok()) loadUsers();
+</script></body></html>

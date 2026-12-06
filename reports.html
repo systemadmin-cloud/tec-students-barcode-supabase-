@@ -29,14 +29,14 @@ td,th{padding:8px;border-bottom:1px solid #eee;white-space:nowrap;text-align:lef
   <div><label>Student search</label><input id="student" placeholder="Name / register / barcode"></div>
   <div><label>Direction</label><select id="direction"><option value="">All</option><option>IN</option><option>OUT</option></select></div>
   <div><label>Department</label><input id="department"></div><div><label>Year</label><input id="year" placeholder="1st Year"></div>
-  <div><label>Gate</label><input id="gate"></div><div><label>Method</label><select id="method"><option value="">All</option><option>SCAN</option><option>MANUAL</option></select></div>
+  <div><label>Gate</label><input id="gate"></div><div><label>Scanned by</label><input id="scannedBy" placeholder="Staff name"></div><div><label>Method</label><select id="method"><option value="">All</option><option>SCAN</option><option>MANUAL</option></select></div>
 </div>
 <div><button class="b" id="fetchBtn">Fetch records</button><button class="b alt" id="todayBtn">Today</button><button class="b alt" id="exportBtn" disabled>Download filtered CSV</button><button class="b alt" id="clearBtn">Clear</button></div>
 <div class="status" id="status">Choose a report above, or fetch filtered records.</div>
 <div class="tablewrap"><table><thead id="head"></thead><tbody id="body"></tbody></table></div>
 </div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-<script src="supabase-config.js"></script><script src="supabase-api.js"></script><script src="auth.js" data-role="admin"></script>
+<script src="supabase-config.js"></script><script src="supabase-api.js"></script><script src="auth.js" data-role="staff"></script>
 <script>
 const $ = id => document.getElementById(id);
 const call = (action, extra = {}) => TEC_SUPABASE_API(Object.assign({ action }, extra));
@@ -91,7 +91,7 @@ let records = [];
 const fields = ['date', 'time', 'register_no', 'student_name', 'department', 'year', 'hostel_status', 'institution', 'direction', 'gate', 'scanned_by', 'activity', 'reason', 'remarks', 'books_taken', 'books_returned', 'method'];
 async function fetchRows() {
   status('Fetching…');
-  const f = { fromDate: $('from').value, toDate: $('to').value, student: $('student').value.trim(), direction: $('direction').value, department: $('department').value.trim(), year: $('year').value.trim(), gate: $('gate').value.trim(), method: $('method').value };
+  const f = { fromDate: $('from').value, toDate: $('to').value, student: $('student').value.trim(), direction: $('direction').value, department: $('department').value.trim(), year: $('year').value.trim(), gate: $('gate').value.trim(), scannedBy: $('scannedBy').value.trim(), method: $('method').value };
   const r = await call('queryLogs', { filters: f });
   if (!r.ok) return status(r.message || 'Fetch failed');
   records = r.logs || []; render(); $('exportBtn').disabled = !records.length; status(records.length + ' records loaded.');
@@ -103,5 +103,5 @@ function render() {
 $('fetchBtn').onclick = fetchRows;
 $('todayBtn').onclick = () => { const d = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }); $('from').value = d; $('to').value = d; fetchRows(); };
 $('exportBtn').onclick = () => save(new Blob(['\uFEFF' + [fields.map(pretty).join(','), ...records.map(r => fields.map(k => csvCell(r[k])).join(','))].join('\r\n')], { type: 'text/csv;charset=utf-8' }), 'TEC_Gate_Filtered_' + new Date().toISOString().slice(0, 10) + '.csv');
-$('clearBtn').onclick = () => { ['from', 'to', 'student', 'direction', 'department', 'year', 'gate', 'method'].forEach(x => $(x).value = ''); records = []; $('head').innerHTML = ''; $('body').innerHTML = ''; $('exportBtn').disabled = true; status('Filters cleared.'); };
+$('clearBtn').onclick = () => { ['from', 'to', 'student', 'direction', 'department', 'year', 'gate', 'scannedBy', 'method'].forEach(x => $(x).value = ''); records = []; $('head').innerHTML = ''; $('body').innerHTML = ''; $('exportBtn').disabled = true; status('Filters cleared.'); };
 </script></body></html>

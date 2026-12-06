@@ -246,6 +246,9 @@ const TEC = (() => {
       msg('⏳ NOT RECORDED YET – ' + r.message, 'warn');
       beep(false);
       pollOuting(code);
+    } else if (r.blocked) {
+      msg('⛔ NOT PERMITTED – ' + (r.message || 'Warden has not permitted this movement.'), 'error');
+      beep(false);
     } else if (r.duplicate) {
       msg('ℹ️ NOT RECORDED (duplicate) – ' + r.message, 'info');
     } else {

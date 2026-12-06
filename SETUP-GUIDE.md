@@ -83,3 +83,71 @@ Push folder to GitHub → Vercel auto-deploys. Phone camera needs **HTTPS** (Ver
 3. `/admin` → login Admin → Live Status shows the scan.
 4. `/reports.html` → download today's Excel.
 5. Try `/admin` with Staff password → must be refused.
+
+---
+
+## 8. Warden dashboard (hostel students only)
+
+Page: `/warden.html` (home page card "Warden dashboard").
+
+**Logins** (one password each, set as Supabase secrets):
+
+| Login | Secret | Sees |
+|---|---|---|
+| Warden - All hostels | `WARDEN_PASSWORD` | Overall + Boys + Girls |
+| Warden - Boys hostel | `WARDEN_BOYS_PASSWORD` | Boys hostel only |
+| Warden - Girls hostel | `WARDEN_GIRLS_PASSWORD` | Girls hostel only |
+| Admin | `ADMIN_PASSWORD` | Everything |
+
+Use a different password for every login. A warden login can open only the warden page (not the scanner, reports or admin).
+
+**What the page shows** (hostel students only; day scholars never appear):
+* Tabs: Overall / Boys hostel / Girls hostel
+* For the chosen date (default today, refreshes every 15 s): Currently OUT, Currently IN, Not scanned, Not-permitted rules, Blocked attempts
+* Filters: search name/register no, department, year, status, warden rules (and direction in Movements)
+* Views: Students, Movements (every IN/OUT), Blocked attempts, Remarks history
+* CSV download of the current view
+
+**Warden remarks and "not permitted":**
+* Click **Remark** on a student: choose *Remark only*, *Not permitted to go OUT*, *Not permitted to come IN* or *Not permitted both*, type the reason, optional "valid until" date.
+* When a not-permitted rule is active, the scanner and the security desk refuse that movement and show: `NOT PERMITTED to go OUT - Warden remark: ...`. **No gate log is created**; the attempt is saved under "Blocked attempts".
+* A new rule replaces the old rule of that student. **Lift** removes it at any time. Rules with a valid-until date stop by themselves.
+* Remark-only notes never block scanning.
+
+**One-time setup:**
+1. Supabase SQL Editor: run `supabase/migrations/202612020001_warden.sql`.
+2. Set the 3 warden secrets (see above), then `supabase functions deploy tec-api`.
+3. Push the website files to GitHub (Vercel redeploys).
+
+---
+
+## 9. Personal user accounts (admin creates staff / warden logins)
+
+Page: **Admin dashboard > "Users & Activity"** (`/users.html`, admin only).
+
+* **Create a login:** full name, username, role, password (type it or press *Generate*). Roles:
+  * **Staff** - scanner, security desk, reports, student master
+  * **Warden** - warden dashboard only (choose All hostels / Boys / Girls)
+  * **Admin** - everything
+* The password is shown once after creation with a *Copy* button; it is stored only as a PBKDF2 hash.
+* **Edit** a user: change name / role / hostel, untick *Account active* to block, set a new password, unlock.
+  Disable, delete, password reset or role change logs that user out within about 30 seconds.
+* 5 wrong passwords lock the account for 10 minutes (admin can unlock). You cannot disable, demote or delete your own account.
+* Staff and wardens log in with **"My account (username)"** on the login screen. The user's full name is saved as *Scanned by* on every scan.
+* The old shared passwords (`ADMIN_PASSWORD`, `STAFF_PASSWORD`, warden secrets) still work. To stop using one, remove it: `supabase secrets unset STAFF_PASSWORD`.
+  Keep `ADMIN_PASSWORD` until your own admin account is created and tested.
+
+**Seeing all logs** (same page):
+* *Login and activity log*: logins, wrong passwords, phone numbers viewed, warden remarks and decisions, outing decisions, setting and user changes. Filter by date, user, activity. CSV download.
+* *Gate logs by user*: every IN/OUT with the login that scanned it. Reports page also has a "Scanned by" filter.
+
+**One-time setup:** run `supabase/migrations/202612030001_users.sql` in the Supabase SQL Editor, then `supabase functions deploy tec-api`.
+
+## 10. Warden permission requests
+
+On the warden dashboard, tab **Permission requests**: pending requests of hostel students (only the warden's own hostel).
+* **Approve / Reject** a waiting request (reject asks for a reason), **Mark returned** or **Cancel** an approved one.
+* The count of waiting requests is shown on the dashboard and on the tab (auto refresh every 15 s).
+* Requests are created when the admin turns on *Warden permission* and a hostel student is scanned, or from the security desk.
+  After approval the student can be scanned. Mark the request *Returned* when the student is back; until then the approval stays valid.
+* Every decision is saved in the activity log and mirrored to the Google Sheet.

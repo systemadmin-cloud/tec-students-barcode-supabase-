@@ -261,6 +261,34 @@ const TEC = (() => {
     }
   }
 
+  /* ---- local student list: shows the student on screen at once while the server saves the scan ---- */
+  const SC_KEY = 'tecStudentCacheV1';
+  let SC = null;
+  function buildCache(rows) {
+    const byB = new Map(), byR = new Map();
+    rows.forEach(a => { const o = { barcode: a[0], reg: a[1], name: a[2], gender: a[3], dept: a[4], year: a[5], hostel: a[6], inst: a[7], mobileMasked: 'checking…', parentMasked: 'checking…' }; byB.set(a[0], o); byR.set(a[1], o); });
+    SC = { byB, byR };
+  }
+  async function loadStudentCache() {
+    try {
+      const raw = localStorage.getItem(SC_KEY);
+      if (raw) { const o = JSON.parse(raw); if (Date.now() - o.at < 12 * 3600 * 1000 && o.rows && o.rows.length) { buildCache(o.rows); return; } }
+    } catch (_) {}
+    const r = await api({ action: 'studentCache' });
+    if (r && r.ok && r.students) { buildCache(r.students); try { localStorage.setItem(SC_KEY, JSON.stringify({ at: Date.now(), rows: r.students })); } catch (_) {} }
+  }
+  function localStudent(code) {
+    if (!SC) return null;
+    const clean = String(code).trim().replace(/[(),]/g, '');
+    const reg = clean.toUpperCase().startsWith('STU') ? clean.slice(3) : clean;
+    return SC.byB.get(clean) || SC.byR.get(clean) || SC.byR.get(reg) || null;
+  }
+  /* Keep the server function awake and the connection open: an idle function needs a slow "cold start" for the next scan. */
+  function keepWarm() {
+    api({ action: 'ping' });
+    setInterval(() => { if (document.visibilityState === 'visible' && !busy) api({ action: 'ping' }); }, 150000);
+  }
+
   async function submit(raw) {
     const code = String(raw || '').trim();
 
@@ -315,6 +343,13 @@ const TEC = (() => {
           }
         }
       } else {
+        const pre = localStudent(code);
+        if (pre) {
+          showStudent(pre);
+          msg('⏳ ' + pre.name + ' – saving…', 'info');
+        }
+
+        const t1 = performance.now();
         const r = await api({
           action: 'scan',
           code,
@@ -323,12 +358,18 @@ const TEC = (() => {
           gate: cfg.gate,
           device: cfg.device
         });
+        const took = Math.round(performance.now() - t1);
 
         if (!r.ok && !r.student) {
           $('studentPanel').hidden = true;
         }
 
         showResult(r, code);
+
+        if (r.ok) {
+          const mm = $('message');
+          mm.textContent += '  ⚡ ' + (took < 1000 ? took + ' ms' : (took / 1000).toFixed(1) + ' s') + (r.serverMs != null ? ' (server ' + r.serverMs + ' ms)' : '');
+        }
       }
     } finally {
       setBusy(false);
@@ -373,6 +414,7 @@ const TEC = (() => {
     onClear = opts.onClear || (() => {});
 
     PH.init(p => api(Object.assign({ device: cfg.device }, p)));
+    if (!window.TEC_AUTH || window.TEC_AUTH.ok()) { loadStudentCache(); keepWarm(); }
 
     $('settings').innerHTML = `
       <h2 style="margin:0 0 6px">⚙️ Settings</h2>

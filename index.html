@@ -27,6 +27,16 @@
       border-top:4px solid var(--brand); border-radius:14px; padding:20px 22px; box-shadow:0 14px 40px rgba(125,0,64,.10);
       transition: transform .3s var(--ease), box-shadow .3s; animation: fadeUp .8s var(--ease) both; }
     a.card:nth-child(1) { animation-delay:.5s; } a.card:nth-child(2) { animation-delay:.65s; } a.card:nth-child(3) { animation-delay:.8s; } a.card:nth-child(4) { animation-delay:.95s; } a.card:nth-child(5) { animation-delay:1.1s; } a.card:nth-child(6) { animation-delay:1.25s; }
+    details.grp { text-align:left; background:#fff; border:1px solid var(--line); border-top:4px solid var(--brand); border-radius:14px; padding:0; box-shadow:0 14px 40px rgba(125,0,64,.10); animation: fadeUp .8s .8s var(--ease) both; }
+    details.grp:nth-child(4) { animation-delay:.95s; }
+    details.grp > summary { list-style:none; cursor:pointer; padding:20px 22px; position:relative; }
+    details.grp > summary::-webkit-details-marker { display:none; }
+    details.grp > summary::after { content:'▾'; position:absolute; right:20px; top:20px; font-size:20px; color:var(--brand); transition:transform .25s; }
+    details.grp[open] > summary::after { transform:rotate(180deg); }
+    details.grp b { display:block; font-size:19px; color:var(--plum); } details.grp summary span { color:var(--muted); font-size:14px; line-height:1.5; }
+    .glinks { display:flex; flex-direction:column; gap:8px; padding:0 18px 18px; }
+    .glinks a { display:block; padding:13px 15px; border:1px solid var(--line); border-radius:10px; background:var(--blush); color:var(--brand-dark); font-weight:800; text-decoration:none; }
+    .glinks a:hover { background:#f6d3e4; }
     a.card:hover { transform: translateY(-4px); box-shadow:0 18px 44px rgba(125,0,64,.18); }
     a.card b { display:block; font-size:19px; color:var(--plum); }
     a.card span { color:var(--muted); font-size:14px; line-height:1.5; }
@@ -54,10 +64,10 @@
     <div class="cards">
       <a class="card" href="scan"><b>Phone scanner</b><span>Scan student ID barcodes with the phone camera.</span></a>
       <a class="card" href="desk"><b>Security desk</b><span>USB barcode scanner, manual entry/exit, daily and monthly reports.</span></a>
-      <a class="card" href="admin"><b>🔒 Admin dashboard</b><span>Filter Supabase gate logs, review student IN/OUT duration, manage manual records and export reports.</span></a>
-      <a class="card" href="warden.html"><b>🔒 Warden dashboard</b><span>Hostel students only: boys, girls and overall live IN/OUT status, remarks and not-permitted rules. Warden or admin password required.</span></a>
-      <a class="card" href="reports.html"><b>🔒 Gate reports</b><span>Daily and monthly gate reports (Excel / CSV). Staff or admin password required.</span></a>
-      <a class="card" href="students.html"><b>🔒 Student master</b><span>Search and export student records. Staff or admin password required.</span></a>
+      <details class="card grp"><summary><b>📊 Dashboards</b><span>Admin, warden and user management. Password required.</span></summary>
+        <div class="glinks"><a href="admin">🔒 Admin dashboard</a><a href="warden.html">🔒 Warden dashboard (hostel students)</a><a href="users.html">🔒 Users &amp; activity (admin)</a></div></details>
+      <details class="card grp"><summary><b>⚡ Instant reports</b><span>Gate reports and student master. Staff or admin password required.</span></summary>
+        <div class="glinks"><a href="reports.html">🔒 Gate reports (daily / monthly Excel)</a><a href="students.html">🔒 Student master</a></div></details>
     </div>
   </div>
   <div class="watermark" aria-hidden="true">THIVARA SOLUTIONS</div>

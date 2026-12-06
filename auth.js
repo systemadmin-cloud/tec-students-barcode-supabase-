@@ -39,7 +39,7 @@ window.TEC_AUTH = (function () {
   #tecLogin .pw{display:flex;gap:8px} #tecLogin .pw button{flex:0 0 auto;padding:0 14px;border:1px solid #d9b9ca;background:#fbf1f6;border-radius:10px;font-size:15px}
   #tecLogin .go{width:100%;margin-top:16px;padding:14px;border:0;border-radius:10px;background:#bb005c;color:#fff;font-weight:800;font-size:17px}
   #tecLogin .go:disabled{opacity:.6} #tecLogin .msg{margin-top:12px;font-size:14px;min-height:18px;color:#7a6571} #tecLogin .msg.err{color:#c0002f;font-weight:700}
-  #tecBar{position:fixed;top:6px;right:6px;z-index:9999;background:#fff;border:1px solid #ecd5e1;border-radius:20px;padding:4px 6px 4px 12px;font:600 12px 'Nunito Sans',Arial,sans-serif;color:#7d0040;box-shadow:0 2px 10px rgba(125,0,64,.15)}
+  #tecBar{display:block;width:fit-content;margin:6px 8px 0 auto;background:#fff;border:1px solid #ecd5e1;border-radius:20px;padding:4px 6px 4px 12px;font:600 12px 'Nunito Sans',Arial,sans-serif;color:#7d0040;box-shadow:0 2px 10px rgba(125,0,64,.15)}
   #tecBar button{margin-left:6px;border:0;background:#7d0040;color:#fff;border-radius:14px;padding:5px 10px;font-size:12px}`;
 
   function showLogin(note) {
@@ -84,7 +84,7 @@ window.TEC_AUTH = (function () {
     const b = document.createElement('div'); b.id = 'tecBar';
     b.innerHTML = '👤 ' + s.name.replace(/[<>&"]/g, '') + ' (' + s.role + (s.role === 'warden' && s.scope && s.scope !== 'ALL' ? ' - ' + s.scope.toLowerCase() : '') + ')<button type="button">Logout</button>';
     b.querySelector('button').onclick = () => { clear(); location.reload(); };
-    const add = () => { const st = document.createElement('style'); st.textContent = css; document.head.appendChild(st); document.body.appendChild(b); };
+    const add = () => { const st = document.createElement('style'); st.textContent = css; document.head.appendChild(st); document.body.insertBefore(b, document.body.firstChild); };
     document.body ? add() : document.addEventListener('DOMContentLoaded', add);
   }
 

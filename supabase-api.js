@@ -1,5 +1,13 @@
 /* TEC Supabase Edge Function client.
    The login token (from auth.js) is attached automatically to every request. */
+/* Open the connection (DNS + TLS) to Supabase as soon as the page loads, so the first scan does not pay for it. */
+(function () {
+  try {
+    const l = document.createElement('link'); l.rel = 'preconnect'; l.href = new URL(window.TEC_API_URL).origin; l.crossOrigin = 'anonymous';
+    document.head.appendChild(l);
+  } catch (_) {}
+})();
+
 window.TEC_SUPABASE_API = async function (payload) {
   const url = window.TEC_API_URL;
   const key = window.TEC_SUPABASE_ANON_KEY;
@@ -39,10 +47,11 @@ window.TEC_SUPABASE_API = async function (payload) {
     }
 
     if (!response.ok) {
-      return Object.assign({}, result, {
-        ok: false,
-        message: result.message || result.error || ('Supabase request failed: HTTP ' + response.status)
-      });
+      let message = result.message || result.error || ('Supabase request failed: HTTP ' + response.status);
+      if (/not supported/i.test(message)) {
+        message += ' - The server function is out of date. Deploy it again: npx.cmd supabase functions deploy tec-api (from the latest project folder).';
+      }
+      return Object.assign({}, result, { ok: false, message });
     }
     return result;
   } catch (error) {

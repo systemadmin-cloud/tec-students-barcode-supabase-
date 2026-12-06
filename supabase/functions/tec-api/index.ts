@@ -7,6 +7,8 @@ const cors = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization,apikey,content-type,x-region',
   'Access-Control-Allow-Methods': 'POST,OPTIONS',
+  /* Browser remembers the permission check for 2 hours, so a scan is ONE request instead of two. */
+  'Access-Control-Max-Age': '7200',
 };
 const out = (x: unknown, status = 200) =>
   new Response(JSON.stringify(x), { status, headers: { ...cors, 'Content-Type': 'application/json' } });
@@ -95,11 +97,14 @@ async function userStillValid(db: any, uid: string, version: unknown) {
   return userCache.map!.get(uid) === version;
 }
 
+/* Shown by ping: confirms which code is really deployed. */
+const BUILD = '2026-12-06-users-speed';
 const PUBLIC_ACTIONS = new Set(['ping', 'login', 'getPendingOutingCount']);
 const STAFF_ACTIONS = new Set([
   'whoami', 'scan', 'manualEntry', 'getStudent', 'getContact', 'outingStatus',
   'getSettings', 'createOuting', 'generateDailyReport', 'generateMonthlyReport',
   'queryLogs', 'studentMaster', /* Gate Reports + Student Master pages: staff or admin */
+  'studentCache', /* compact student list so the scanner can show the student instantly */
 ]);
 /* Warden login (all hostels / boys hostel / girls hostel) may use ONLY these. Admin may use everything. */
 const WARDEN_ACTIONS = new Set(['whoami', 'wardenDashboard', 'listWardenRemarks', 'saveWardenRemark', 'liftWardenRestriction', 'wardenListRequests', 'wardenDecideRequest']);
@@ -136,6 +141,7 @@ Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
   if (req.method !== 'POST') return out({ ok: false, message: 'Use POST.' }, 405);
   try {
+    const t0 = Date.now();
     const p = await req.json();
     const url = Deno.env.get('SUPABASE_URL');
     const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
@@ -151,7 +157,7 @@ Deno.serve(async (req) => {
     };
 
     /* ---------- public actions ---------- */
-    if (action === 'ping') return out({ ok: true, backend: 'Supabase', time: nowISO() });
+    if (action === 'ping') return out({ ok: true, backend: 'Supabase', time: nowISO(), version: BUILD });
     if (action === 'getPendingOutingCount') {
       const { count, error } = await db.from('outing_requests').select('request_id', { count: 'exact', head: true }).eq('status', 'PENDING');
       if (error) throw error;
@@ -289,6 +295,10 @@ Deno.serve(async (req) => {
     };
 
     /* ================= STUDENT LOOKUP ================= */
+    if (action === 'studentCache') {
+      const rows = await fetchAll(() => db.from('students').select('barcode_id,register_no,student_name,gender,department,year,hostel_status,institution,card_status').order('barcode_id'), 20000);
+      return out({ ok: true, at: nowISO(), students: rows.map((x) => [x.barcode_id, x.register_no, x.student_name, x.gender, x.department, x.year, x.hostel_status, x.institution, x.card_status]) });
+    }
     if (action === 'getStudent') {
       const s = await studentFor(code);
       if (!s) return out({ ok: true, found: false, message: 'Student not found.' });
@@ -391,7 +401,7 @@ Deno.serve(async (req) => {
         ok: true, student: st, direction,
         timestamp: new Date(log.timestamp).toLocaleString('en-IN', { timeZone: TZ }),
         message: ' Saved.',
-        sheetsSynced: false, sheetsQueued: true,
+        sheetsSynced: false, sheetsQueued: true, serverMs: Date.now() - t0,
       });
     }
 

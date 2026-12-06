@@ -151,3 +151,25 @@ On the warden dashboard, tab **Permission requests**: pending requests of hostel
 * Requests are created when the admin turns on *Warden permission* and a hostel student is scanned, or from the security desk.
   After approval the student can be scanned. Mark the request *Returned* when the student is back; until then the approval stays valid.
 * Every decision is saved in the activity log and mirrored to the Google Sheet.
+
+---
+
+## 11. Menus
+* **Home page:** two menu cards - *Dashboards* (Admin, Warden, Users & activity) and *Instant reports* (Gate reports, Student master). Tap a card to open the list.
+* **Security desk:** the top bar has the same two drop-down menus.
+
+## 12. Fast scanning - what was done and how to read it
+
+1. **One request per scan.** The browser now remembers the CORS permission check for 2 hours (`Access-Control-Max-Age`), so a scan is no longer "check, then scan" (two trips).
+2. **Instant student on screen.** The scanner keeps a small local copy of the student list (name, department, year, hostel; no phone numbers). The student appears in about 0.03 s with "saving...", then the real result replaces it.
+3. **Always warm.** The page opens the connection at load and pings the server function every 2.5 minutes, so there is no "cold start" delay on the next scan.
+4. **Google Sheets runs after the reply** (already done before).
+5. **Speed readout** after every saved scan: `⚡ 420 ms (server 38 ms)`.
+   * total much bigger than server = internet/distance. Server time high = database.
+
+**Check which code is deployed:** open the site, press F12, Console, run
+`TEC_SUPABASE_API({action:'ping'}).then(console.log)` - it must show `version: "2026-12-06-users-speed"`.
+If it shows no version, or the app says *Action '...' not supported*, the function was not deployed from the latest folder:
+`npx.cmd supabase link --project-ref <ref>` then `npx.cmd supabase functions deploy tec-api` (run inside the latest folder).
+
+**Region:** the database is in Tokyo (`TEC_FUNCTION_REGION = 'ap-northeast-1'` in `supabase-config.js`). From Chennai, a Mumbai database (ap-south-1) would cut the unavoidable network time by about 100 ms per scan.

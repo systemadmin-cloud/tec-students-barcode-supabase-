@@ -79,6 +79,28 @@ create table if not exists public.push_subscriptions (
 );
 create index if not exists push_sub_audience_idx on public.push_subscriptions (audience, barcode_id);
 
+-- User accounts table (created here if you never ran 202612030001_users.sql; safe to run either way)
+create table if not exists public.app_users (
+  id             uuid primary key default gen_random_uuid(),
+  created_at     timestamptz not null default now(),
+  updated_at     timestamptz not null default now(),
+  username       text not null unique check (username = lower(username) and username ~ '^[a-z0-9._-]{3,30}$'),
+  display_name   text not null,
+  role           text not null check (role in ('staff','warden','principal','official','admin')),
+  warden_scope   text check (warden_scope in ('ALL','BOYS','GIRLS')),
+  password_hash  text not null,
+  enabled        boolean not null default true,
+  token_version  integer not null default 1,
+  failed_count   integer not null default 0,
+  locked_until   timestamptz,
+  last_login_at  timestamptz,
+  created_by     text
+);
+alter table public.app_users enable row level security;
+create table if not exists public.system_audit (audit_id uuid primary key default gen_random_uuid(), timestamp timestamptz default now(), actor_id text, action text, target_id text, details jsonb);
+alter table public.system_audit enable row level security;
+create index if not exists system_audit_time_idx on public.system_audit (timestamp desc);
+
 -- New login roles: principal and other authorities (HOD / dean / director ...)
 alter table public.app_users add column if not exists can_decide boolean not null default false;
 alter table public.app_users drop constraint if exists app_users_role_check;

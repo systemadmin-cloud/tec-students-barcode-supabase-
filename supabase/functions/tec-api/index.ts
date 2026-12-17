@@ -227,7 +227,7 @@ Deno.serve(async (req) => {
       if (action === 'studentActivate') {
         const pw = String(p.password || '');
         if (pw.length < 6 || pw.length > 100) return bad('Password must be at least 6 characters.', 400);
-        if (!s || !isHostel(s.hostel_status)) { await sleep(500); return bad('Register number not found, or this portal is only for hostel students.', 404); }
+        if (!s) { await sleep(500); return bad('Register number not found.', 404); }
         const { count: fails } = await db.from('system_audit').select('audit_id', { count: 'exact', head: true }).eq('action', 'STUDENT_ACTIVATE_FAILED').eq('target_id', s.barcode_id).gt('timestamp', new Date(Date.now() - 15 * 60000).toISOString());
         if ((fails || 0) >= 5) return bad('Too many wrong attempts. Try again after 15 minutes, or ask your warden.', 429);
         const { data: ex } = await db.from('student_accounts').select('barcode_id').eq('barcode_id', s.barcode_id).maybeSingle();
@@ -317,10 +317,11 @@ Deno.serve(async (req) => {
         pushMod = m; return m;
       } catch (e) { console.error('web-push unavailable:', e); pushMod = false; return null; }
     };
-    type Viewer = { audience: 'STAFF' | 'STUDENT'; scope?: string; barcode?: string };
+    type Viewer = { audience: 'STAFF' | 'STUDENT'; scope?: string; barcode?: string; hostelOnly?: boolean };
     const notifFilter = (q: any, v: Viewer) => {
       if (v.audience === 'STUDENT') return q.eq('target_type', 'STUDENT').eq('target_barcode', v.barcode);
       q = q.eq('target_type', 'STAFF');
+      if (v.hostelOnly) q = q.eq('student_type', 'HOSTEL');   // wardens see hostel students only
       return v.scope && v.scope !== 'ALL' ? q.eq('grp', v.scope) : q;
     };
     const seenAtOf = async (key: string) => {
@@ -343,12 +344,12 @@ Deno.serve(async (req) => {
         }
       }));
     };
-    const subViewer = (s: any): Viewer => (s.audience === 'STUDENT' ? { audience: 'STUDENT', barcode: s.barcode_id } : { audience: 'STAFF', scope: s.scope || 'ALL' });
+    const subViewer = (s: any): Viewer => (s.audience === 'STUDENT' ? { audience: 'STUDENT', barcode: s.barcode_id } : { audience: 'STAFF', scope: s.scope || 'ALL', hostelOnly: s.role === 'warden' });
     /* Saves the notification, then pushes it to every subscribed phone / computer (with the unread number for the app badge). */
-    const notifyStaff = async (grp: string, kind: string, title: string, body: string, requestId: string) => {
-      await db.from('hostel_notifications').insert({ target_type: 'STAFF', grp, kind, title, body, request_id: requestId });
+    const notifyStaff = async (grp: string, kind: string, title: string, body: string, requestId: string, studentType = 'HOSTEL') => {
+      await db.from('hostel_notifications').insert({ target_type: 'STAFF', grp, kind, title, body, request_id: requestId, student_type: studentType });
       const { data: subs } = await db.from('push_subscriptions').select('*').eq('audience', 'STAFF');
-      await pushTo((subs || []).filter((s: any) => s.scope === 'ALL' || s.scope === grp), async (s) => ({ title, body, url: 'hostel.html', tag: 'req-' + requestId, count: await unreadCount(s.viewer_key, subViewer(s)) }));
+      await pushTo((subs || []).filter((s: any) => (s.scope === 'ALL' || s.scope === grp) && (studentType === 'HOSTEL' || s.role !== 'warden')), async (s) => ({ title, body, url: 'hostel.html', tag: 'req-' + requestId, count: await unreadCount(s.viewer_key, subViewer(s)) }));
     };
     const notifyStudent = async (barcode: string, kind: string, title: string, body: string, requestId: string) => {
       await db.from('hostel_notifications').insert({ target_type: 'STUDENT', target_barcode: barcode, kind, title, body, request_id: requestId });
@@ -367,10 +368,10 @@ Deno.serve(async (req) => {
     };
     /* Runs after the scan response: marks the request OUT / COMPLETED so wardens see real movement. */
     const trackHostel = async (s: any, dir: string) => {
-      const now = nowISO();
+      const now = nowISO(), host = isHostel(s.hostel_status);
       if (dir === 'OUT') {
         const { data } = await db.from('hostel_requests').select('id').eq('barcode_id', s.barcode_id).eq('status', 'APPROVED').lte('from_at', new Date(Date.now() + 3600000).toISOString()).gte('to_at', now).order('from_at').limit(1);
-        if (data?.[0]) await db.from('hostel_requests').update({ status: 'OUT', actual_out_at: now, updated_at: now }).eq('id', data[0].id).eq('status', 'APPROVED');
+        if (data?.[0]) await db.from('hostel_requests').update({ status: host ? 'OUT' : 'COMPLETED', actual_out_at: now, updated_at: now }).eq('id', data[0].id).eq('status', 'APPROVED');
         return;
       }
       const { data } = await db.from('hostel_requests').select('*').eq('barcode_id', s.barcode_id).eq('status', 'OUT').order('actual_out_at', { ascending: false }).limit(1);
@@ -533,7 +534,7 @@ Deno.serve(async (req) => {
          If it fails, gate_logs.sheets_synced stays false and retrySheetsSync / backfillSheets pick it up. */
       const mAction = action === 'manualEntry' ? 'manualMirror' : 'scanMirror';
       background(enqueueAndMirror('gate_logs', String(log.id), mAction, { action: mAction, row: withIST(log) }));
-      if (isHostel(s.hostel_status)) background(trackHostel(s, direction));
+      background(trackHostel(s, direction));
       return out({
         ok: true, student: st, direction,
         timestamp: new Date(log.timestamp).toLocaleString('en-IN', { timeZone: TZ }),
@@ -685,10 +686,11 @@ Deno.serve(async (req) => {
 
     /* ================= HOSTEL REQUESTS: student portal + monitoring by warden / principal / others ================= */
     const viewerKey = session.r === 'student' ? 's:' + session.b : session.u ? 'u:' + session.u : `r:${session.r}:${session.s || 'ALL'}`;
-    const viewer: Viewer = session.r === 'student' ? { audience: 'STUDENT', barcode: session.b } : { audience: 'STAFF', scope };
+    const viewer: Viewer = session.r === 'student' ? { audience: 'STUDENT', barcode: session.b } : { audience: 'STAFF', scope, hostelOnly: session.r === 'warden' };
+    const effType = () => (session.r === 'warden' ? 'HOSTEL' : ['HOSTEL', 'DAY_SCHOLAR'].includes(String(p.studentType)) ? String(p.studentType) : 'ALL');
     const effGroup = () => (scope !== 'ALL' ? scope : ['BOYS', 'GIRLS'].includes(String(p.group)) ? String(p.group) : 'ALL');
     const reqView = (x: any) => ({
-      id: x.id, type: x.request_type, category: x.category || '', status: x.status, overdue: x.status === 'OUT' && new Date(x.to_at).getTime() < Date.now(),
+      id: x.id, studentType: x.student_type || 'HOSTEL', type: x.request_type, category: x.category || '', status: x.status, overdue: x.status === 'OUT' && new Date(x.to_at).getTime() < Date.now(),
       reg: x.register_no, name: x.student_name, grp: x.grp, dept: x.department, year: x.year, reason: x.reason || '', destination: x.destination || '',
       from: x.from_at, to: x.to_at, parentInformed: !!x.parent_informed, createdAt: x.created_at, decidedBy: x.decided_by || '', decidedRole: x.decided_role || '',
       decisionAt: x.decision_at, remarks: x.decision_remarks || '', actualOut: x.actual_out_at, actualIn: x.actual_in_at,
@@ -696,6 +698,7 @@ Deno.serve(async (req) => {
     const pendingCount = async () => {
       let q = db.from('hostel_requests').select('id', { count: 'exact', head: true }).eq('status', 'PENDING');
       if (scope !== 'ALL') q = q.eq('grp', scope);
+      if (session.r === 'warden') q = q.eq('student_type', 'HOSTEL');
       return (await q).count || 0;
     };
 
@@ -732,7 +735,7 @@ Deno.serve(async (req) => {
       if (!s) return out({ ok: false, code: 'AUTH', message: 'Student record not found.' }, 401);
       if (action === 'studentMe') {
         const { data } = await db.from('hostel_requests').select('*').eq('barcode_id', s.barcode_id).in('status', ['PENDING', 'APPROVED', 'OUT']).order('from_at').limit(20);
-        return out({ ok: true, student: { name: s.student_name, reg: s.register_no, dept: s.department, year: s.year, hostel: s.hostel_status, group: groupOf(s.gender) }, active: (data || []).map(reqView), unread: await unreadCount(viewerKey, viewer) });
+        return out({ ok: true, student: { name: s.student_name, reg: s.register_no, dept: s.department, year: s.year, hostel: s.hostel_status, group: groupOf(s.gender), type: isHostel(s.hostel_status) ? 'HOSTEL' : 'DAY_SCHOLAR' }, active: (data || []).map(reqView), unread: await unreadCount(viewerKey, viewer) });
       }
       if (action === 'studentRequests') {
         const { data, error } = await db.from('hostel_requests').select('*').eq('barcode_id', s.barcode_id).order('created_at', { ascending: false }).limit(100);
@@ -741,7 +744,8 @@ Deno.serve(async (req) => {
       if (action === 'studentApply') {
         const type = String(p.type || '').toUpperCase();
         if (!['LEAVE', 'PERMISSION', 'OUTING'].includes(type)) return out({ ok: false, message: 'Choose Leave, Permission or Outing.' });
-        if (!isHostel(s.hostel_status)) return out({ ok: false, message: 'This portal is only for hostel students.' }, 403);
+        const stype = isHostel(s.hostel_status) ? 'HOSTEL' : 'DAY_SCHOLAR';
+        if (type === 'OUTING' && stype !== 'HOSTEL') return out({ ok: false, message: 'Outing is only for hostel students. Use Leave or Permission.' });
         const reason = String(p.reason || '').trim().slice(0, 300), destination = String(p.destination || '').trim().slice(0, 120), category = String(p.category || '').trim().slice(0, 40);
         const from = Date.parse(String(p.from || '')), to = Date.parse(String(p.to || ''));
         if (reason.length < 5) return out({ ok: false, message: 'Please write the reason (at least 5 characters).' });
@@ -759,12 +763,12 @@ Deno.serve(async (req) => {
         if ((open || []).some((x: any) => Date.parse(x.from_at) < to && Date.parse(x.to_at) > from)) return out({ ok: false, message: 'You already have a request for this time. Cancel it first if you want to change it.' });
         const row = {
           id: 'HR-' + crypto.randomUUID().slice(0, 8).toUpperCase(), barcode_id: s.barcode_id, register_no: s.register_no, student_name: s.student_name, gender: s.gender, grp: groupOf(s.gender),
-          department: s.department, year: s.year, request_type: type, category, reason, destination, from_at: new Date(from).toISOString(), to_at: new Date(to).toISOString(), parent_informed: !!p.parentInformed,
+          department: s.department, year: s.year, student_type: stype, request_type: type, category, reason, destination, from_at: new Date(from).toISOString(), to_at: new Date(to).toISOString(), parent_informed: !!p.parentInformed,
         };
         const { data, error } = await db.from('hostel_requests').insert(row).select().single();
         if (error) return out({ ok: false, message: error.message + ' (Run supabase/migrations/202612170001_hostel_requests.sql first.)' });
         await audit('student:' + s.register_no, 'HOSTEL_REQUEST_CREATED', row.id, { type });
-        background(notifyStaff(row.grp, 'NEW_REQUEST', `New ${TYPE_LABEL[type]} request`, `${s.student_name} (${s.register_no}) · ${shortDT(row.from_at)} to ${shortDT(row.to_at)}`, row.id));
+        background(notifyStaff(row.grp, 'NEW_REQUEST', `New ${TYPE_LABEL[type]} request`, `${s.student_name} (${s.register_no})${stype === 'HOSTEL' ? '' : ' · Day scholar'} · ${shortDT(row.from_at)} to ${shortDT(row.to_at)}`, row.id, stype));
         return out({ ok: true, request: reqView(data) });
       }
       if (action === 'studentCancel') {
@@ -773,7 +777,7 @@ Deno.serve(async (req) => {
         if (!['PENDING', 'APPROVED'].includes(r.status)) return out({ ok: false, message: `This request is already ${r.status}, so it cannot be cancelled.` });
         await db.from('hostel_requests').update({ status: 'CANCELLED', updated_at: nowISO(), decided_by: 'Student', decided_role: 'student', decision_at: nowISO() }).eq('id', r.id);
         await audit('student:' + s.register_no, 'HOSTEL_REQUEST_CANCELLED', r.id, {});
-        if (r.status === 'APPROVED') background(notifyStaff(r.grp, 'CANCELLED', 'Request cancelled by student', `${s.student_name} cancelled an approved ${TYPE_LABEL[r.request_type]} request.`, r.id));
+        if (r.status === 'APPROVED') background(notifyStaff(r.grp, 'CANCELLED', 'Request cancelled by student', `${s.student_name} cancelled an approved ${TYPE_LABEL[r.request_type]} request.`, r.id, r.student_type));
         return out({ ok: true });
       }
       if (action === 'studentChangePassword') {
@@ -794,7 +798,8 @@ Deno.serve(async (req) => {
       const studs = (await hostelStudents()).filter((x: any) => g === 'ALL' || groupOf(x.gender) === g);
       let q = db.from('hostel_requests').select('status,request_type,to_at').in('status', ['PENDING', 'APPROVED', 'OUT']).limit(5000);
       if (g !== 'ALL') q = q.eq('grp', g);
-      const { data, error } = await q; if (error) return out({ ok: false, message: error.message + ' (Run supabase/migrations/202612170001_hostel_requests.sql first.)' });
+      if (effType() !== 'ALL') q = q.eq('student_type', effType());
+      const { data, error } = await q; if (error) return out({ ok: false, message: error.message + ' (Run supabase/migrations/202612180001_hostel_requests.sql first.)' });
       const rows = data || [], now = Date.now();
       return out({
         ok: true, canDecide, hostelStudents: studs.length,
@@ -809,6 +814,9 @@ Deno.serve(async (req) => {
       const g = effGroup(), st = String(p.status || ''), ty = String(p.type || '').toUpperCase();
       let q = db.from('hostel_requests').select('*').order('created_at', { ascending: false }).limit(1000);
       if (g !== 'ALL') q = q.eq('grp', g);
+      if (effType() !== 'ALL') q = q.eq('student_type', effType());
+      if (p.dept) q = q.eq('department', String(p.dept));
+      if (p.year) q = q.eq('year', String(p.year));
       if (['LEAVE', 'PERMISSION', 'OUTING'].includes(ty)) q = q.eq('request_type', ty);
       if (st === 'OVERDUE') q = q.eq('status', 'OUT').lt('to_at', nowISO());
       else if (st) q = q.eq('status', st);
@@ -838,7 +846,7 @@ Deno.serve(async (req) => {
       if (!['APPROVED', 'REJECTED', 'CANCELLED', 'COMPLETED'].includes(status)) return out({ ok: false, message: 'Invalid decision.' });
       const { data: r } = await db.from('hostel_requests').select('*').eq('id', String(p.requestId || '')).maybeSingle();
       if (!r) return out({ ok: false, message: 'Request not found.' });
-      if (!inScope(scope, r.grp)) return out({ ok: false, message: 'This student is not in your hostel.' }, 403);
+      if (!inScope(scope, r.grp) || (session.r === 'warden' && r.student_type === 'DAY_SCHOLAR')) return out({ ok: false, message: 'This student is not in your hostel.' }, 403);
       const next: Record<string, string[]> = { PENDING: ['APPROVED', 'REJECTED', 'CANCELLED'], APPROVED: ['CANCELLED'], OUT: ['COMPLETED'] };
       if (!(next[r.status] || []).includes(status)) return out({ ok: false, message: `This request is already ${r.status}; it cannot be set to ${status}.` });
       if (status === 'REJECTED' && remarks.length < 3) return out({ ok: false, message: 'Please write a short reason for rejecting.' });
@@ -858,9 +866,10 @@ Deno.serve(async (req) => {
       return out({ ok: true, status });
     }
     if (action === 'hostelSetStudentPassword') {
-      if (!['admin', 'warden'].includes(session.r)) return out({ ok: false, message: 'Only the warden or admin can set a student login.' }, 403);
+      if (!['admin', 'warden', 'principal'].includes(session.r)) return out({ ok: false, message: 'Only the warden, principal or admin can set a student login.' }, 403);
       const s = await studentFor(String(p.register || '')); const pw = String(p.password || '');
-      if (!s || !isHostel(s.hostel_status)) return out({ ok: false, message: 'Hostel student not found.' });
+      if (!s) return out({ ok: false, message: 'Student not found.' });
+      if (session.r === 'warden' && !isHostel(s.hostel_status)) return out({ ok: false, message: 'Wardens can set logins for hostel students only.' }, 403);
       if (!inScope(scope, s.gender)) return out({ ok: false, message: 'This student is not in your hostel.' }, 403);
       if (pw.length < 6 || pw.length > 100) return out({ ok: false, message: 'Password must be at least 6 characters.' });
       const { data: a } = await db.from('student_accounts').select('token_version').eq('barcode_id', s.barcode_id).maybeSingle();

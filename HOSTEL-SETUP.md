@@ -1,6 +1,6 @@
 # Hostel monitoring + Student portal - setup (5 steps)
 
-1. **Database** - Supabase > SQL Editor > run `supabase/migrations/202612170001_hostel_requests.sql`
+1. **Database** - Supabase > SQL Editor > run `supabase/migrations/202612170001_hostel_requests.sql`, then `supabase/migrations/202612180001_all_students.sql` (day scholars / all students)
 2. **Push keys** - run `npx web-push generate-vapid-keys`, then set 3 secrets:
    `npx supabase secrets set VAPID_PUBLIC_KEY=... VAPID_PRIVATE_KEY=... VAPID_SUBJECT=mailto:you@college.edu`
 3. **Deploy the function** - `npx supabase functions deploy tec-api` (ping should show version `2026-12-17-hostel-portal`)
@@ -13,7 +13,7 @@
 - Student portal = folder `student-portal/` (works at `/student-portal` now, or deploy that folder alone to its own domain; it only needs `config.js`).
 - First time: "First time? Activate" -> register number + the mobile number registered in the student master + new password.
 - Wrong / missing mobile? Warden or admin: Hostel monitoring -> "Student login" -> set password.
-- Hostel students only (day scholars are refused).
+- All students (hostel and day scholars) can use it. Day scholars get Leave and Permission only (no Outing). Wardens see hostel students only; principal, other authorities and admin see everyone and can filter by Hostel / Day scholar, department and year.
 
 ## How it works
 Student applies -> warden/principal/others get a live notification (red number on the bell, phone notification panel, app icon badge) -> approve/reject -> student is notified.

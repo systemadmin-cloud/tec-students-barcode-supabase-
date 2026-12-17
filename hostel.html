@@ -26,18 +26,20 @@ table{border-collapse:collapse;width:100%}th,td{padding:8px 9px;border-bottom:1p
 #toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:#2d0a1d;color:#fff;padding:12px 18px;border-radius:12px;font-weight:700;z-index:8000;display:none;max-width:92vw}
 </style></head><body>
 <header>
-  <div><h1>🏠 Hostel Monitoring</h1><p>Leave · permission · outing requests and live movement · <a href="./">Home</a> · <a href="warden.html">Warden dashboard</a></p></div>
+  <div><h1>🏫 Student Permissions</h1><p>Hostel and day scholar leave · permission · outing requests and live movement · <a href="./">Home</a> · <a href="warden.html">Warden dashboard</a></p></div>
   <div class="hact"><button class="b alt sm" id="pushBtn" hidden></button><button class="b alt sm" id="pwBtn" hidden>🔑 Student login</button><button class="bell" id="bell" aria-label="Notifications">🔔<span id="badge">0</span></button></div>
 </header>
 <div class="npanel" id="npanel" hidden><h3>Notifications <button class="b alt sm" id="markRead">Mark all read</button></h3><div id="nlist"></div></div>
 <div class="wrap">
   <div id="notice"></div><div id="pushHint" class="msg" hidden></div>
-  <div class="bar"><div class="tabs" id="hostelTabs"></div><span style="flex:1"></span><label class="small"><input type="checkbox" id="live" checked style="width:auto"> Live</label><button class="b" id="refresh">↻ Refresh</button></div>
+  <div class="bar"><div class="tabs" id="typeTabs"></div><div class="tabs" id="hostelTabs"></div><span style="flex:1"></span><label class="small"><input type="checkbox" id="live" checked style="width:auto"> Live</label><button class="b" id="refresh">↻ Refresh</button></div>
   <div class="cards" id="cards"></div>
   <div class="bar"><div class="tabs" id="viewTabs"><button class="tab on" data-v="requests">Requests</button><button class="tab" data-v="out">Out now</button><button class="tab" data-v="movement">Gate movement</button></div><span style="flex:1"></span><span class="small" id="count"></span><button class="b alt" id="csv">⬇ CSV</button></div>
   <div class="filters" id="filters">
     <div class="f-req"><label>Type</label><select id="fType"><option value="">All</option><option value="LEAVE">Leave</option><option value="OUTING">Outing</option><option value="PERMISSION">Permission</option></select></div>
     <div class="f-req"><label>Status</label><select id="fStatus"><option value="">All</option><option value="PENDING">Waiting for approval</option><option value="APPROVED">Approved</option><option value="OUT">Out now</option><option value="OVERDUE">Overdue</option><option value="COMPLETED">Returned</option><option value="REJECTED">Rejected</option><option value="CANCELLED">Cancelled</option></select></div>
+    <div class="f-req"><label>Department</label><select id="fDept"><option value="">All</option></select></div>
+    <div class="f-req"><label>Year</label><select id="fYear"><option value="">All</option></select></div>
     <div class="f-req"><label>Name / register no</label><input id="fQ" placeholder="Search"></div>
     <div class="f-req"><label>From date</label><input type="date" id="fFrom"></div>
     <div class="f-req"><label>To date</label><input type="date" id="fTo"></div>
@@ -55,19 +57,23 @@ const fmt = v => v ? new Date(v).toLocaleString('en-IN', { timeZone: 'Asia/Kolka
 const TL = { LEAVE: '🏠 Leave', OUTING: '🚶 Outing', PERMISSION: '📝 Permission' }, GL = { BOYS: 'Boys', GIRLS: 'Girls', OTHER: 'Other' };
 const SB = { PENDING: ['b-pend', 'Waiting'], APPROVED: ['b-app', 'Approved'], OUT: ['b-out', 'Out now'], COMPLETED: ['b-in', 'Returned'], REJECTED: ['b-rej', 'Rejected'], CANCELLED: ['b-no', 'Cancelled'], OVERDUE: ['b-blk', 'OVERDUE'] };
 const SW = 'push-sw.js', scope = TEC_AUTH.role() === 'admin' ? 'ALL' : TEC_AUTH.scope();
-let view = 'requests', group = scope, CAN = false, ROWS = [], OUTS = [], EVS = [], lastUnread = null, lastPending = null, busy = false;
+let stype = TEC_AUTH.role() === 'warden' ? 'HOSTEL' : 'ALL', view = 'requests', group = scope, CAN = false, ROWS = [], OUTS = [], EVS = [], lastUnread = null, lastPending = null, busy = false;
 
 $('hostelTabs').innerHTML = (scope === 'ALL' ? [['ALL', 'Overall'], ['BOYS', 'Boys hostel'], ['GIRLS', 'Girls hostel']] : [[scope, scope === 'BOYS' ? 'Boys hostel' : 'Girls hostel']]).map(t => `<button class="tab${t[0] === group ? ' on' : ''}" data-h="${t[0]}">${t[1]}</button>`).join('');
+if (TEC_AUTH.role() !== 'warden') {
+  $('typeTabs').innerHTML = [['ALL', 'All students'], ['HOSTEL', 'Hostel'], ['DAY_SCHOLAR', 'Day scholars']].map(t => `<button class="tab${t[0] === stype ? ' on' : ''}" data-s="${t[0]}">${t[1]}</button>`).join('');
+  $('typeTabs').onclick = e => { const b = e.target.closest('[data-s]'); if (!b) return; stype = b.dataset.s; [...$('typeTabs').children].forEach(x => x.classList.toggle('on', x === b)); loadAll(); };
+}
 $('hostelTabs').onclick = e => { const b = e.target.closest('[data-h]'); if (!b) return; group = b.dataset.h; [...$('hostelTabs').children].forEach(x => x.classList.toggle('on', x === b)); loadAll(); };
 $('viewTabs').onclick = e => { const b = e.target.closest('[data-v]'); if (b) setView(b.dataset.v); };
 function setView(v) { view = v; [...$('viewTabs').children].forEach(x => x.classList.toggle('on', x.dataset.v === v)); document.querySelectorAll('.f-req').forEach(e => e.hidden = v !== 'requests'); document.querySelectorAll('.f-mov').forEach(e => e.hidden = v !== 'movement'); loadView(); }
 $('fDay').value = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
-['fType', 'fStatus', 'fFrom', 'fTo', 'fDay'].forEach(i => $(i).onchange = loadView);
+['fType', 'fStatus', 'fFrom', 'fTo', 'fDay', 'fDept', 'fYear'].forEach(i => $(i).onchange = loadView);
 let qt; $('fQ').oninput = () => { clearTimeout(qt); qt = setTimeout(loadView, 350); };
 $('refresh').onclick = loadAll;
 
 async function loadCards() {
-  const r = await call('hostelOverview', { group });
+  const r = await call('hostelOverview', { group, studentType: stype });
   if (!r.ok) { $('notice').innerHTML = `<div class="msg err">${esc(r.message)}</div>`; return; }
   CAN = r.canDecide; $('notice').innerHTML = CAN ? '' : '<div class="msg">You can view everything here. Approving or rejecting is not enabled for your login.</div>';
   const C = (n, l, cls, go) => `<div class="card ${cls}" data-go="${go}"><b>${n}</b><span>${l}</span></div>`;
@@ -78,9 +84,9 @@ $('cards').onclick = e => { const c = e.target.closest('[data-go]'); if (!c || !
 
 async function loadView(silent) {
   if (view === 'requests') {
-    const r = await call('hostelRequests', { group, type: $('fType').value, status: $('fStatus').value, q: $('fQ').value.trim(), fromDate: $('fFrom').value, toDate: $('fTo').value });
+    const r = await call('hostelRequests', { group, studentType: stype, dept: $('fDept').value, year: $('fYear').value, type: $('fType').value, status: $('fStatus').value, q: $('fQ').value.trim(), fromDate: $('fFrom').value, toDate: $('fTo').value });
     if (!r.ok) { $('notice').innerHTML = `<div class="msg err">${esc(r.message)}</div>`; return; }
-    ROWS = r.requests; CAN = r.canDecide;
+    ROWS = r.requests; CAN = r.canDecide; fillOpts('fDept', ROWS.map(x => x.dept)); fillOpts('fYear', ROWS.map(x => x.year));
   } else {
     const r = await call('hostelMovements', { group, date: $('fDay').value });
     if (!r.ok) { $('notice').innerHTML = `<div class="msg err">${esc(r.message)}</div>`; return; }
@@ -88,16 +94,17 @@ async function loadView(silent) {
   }
   render();
 }
+function fillOpts(id, vals) { const el = $(id), cur = el.value, set = new Set([...[...el.options].map(o => o.value).filter(Boolean), ...vals.filter(Boolean)]); el.innerHTML = '<option value="">All</option>' + [...set].sort().map(v => `<option>${esc(v)}</option>`).join(''); el.value = cur; }
 function render() {
   let head, rows, n;
   if (view === 'requests') {
     head = ['Student', 'Dept / Year', 'Type', 'From', 'To', 'Reason / destination', 'Parent informed', 'Status', 'Decision', ''];
-    rows = ROWS.map(r => { const st = SB[r.overdue ? 'OVERDUE' : r.status] || ['b-no', r.status]; return `<tr><td><b>${esc(r.name)}</b><br><span class="small">${esc(r.reg)} · ${GL[r.grp] || ''}</span></td><td>${esc(r.dept)}<br><span class="small">${esc(r.year)}</span></td><td>${TL[r.type]}<br><span class="small">${esc(r.category)}</span></td><td>${fmt(r.from)}</td><td>${fmt(r.to)}</td><td class="w">${esc(r.reason)}${r.destination ? '<br><span class="small">📍 ' + esc(r.destination) + '</span>' : ''}</td><td>${r.parentInformed ? '✔ Yes' : '—'}</td><td><span class="badge ${st[0]}">${st[1]}</span>${r.actualOut ? '<br><span class="small">Out ' + fmt(r.actualOut) + '</span>' : ''}${r.actualIn ? '<br><span class="small">In ' + fmt(r.actualIn) + '</span>' : ''}</td><td class="w">${r.decidedBy ? esc(r.decidedBy) + '<br><span class="small">' + fmt(r.decisionAt) + (r.remarks ? ' · ' + esc(r.remarks) : '') + '</span>' : '<span class="small">Applied ' + fmt(r.createdAt) + '</span>'}</td><td>${actions(r)}</td></tr>`; }).join('');
+    rows = ROWS.map(r => { const st = SB[r.overdue ? 'OVERDUE' : r.status] || ['b-no', r.status]; return `<tr><td><b>${esc(r.name)}</b><br><span class="small">${esc(r.reg)} · ${GL[r.grp] || ''} · ${r.studentType === 'HOSTEL' ? 'Hostel' : 'Day scholar'}</span></td><td>${esc(r.dept)}<br><span class="small">${esc(r.year)}</span></td><td>${TL[r.type]}<br><span class="small">${esc(r.category)}</span></td><td>${fmt(r.from)}</td><td>${fmt(r.to)}</td><td class="w">${esc(r.reason)}${r.destination ? '<br><span class="small">📍 ' + esc(r.destination) + '</span>' : ''}</td><td>${r.parentInformed ? '✔ Yes' : '—'}</td><td><span class="badge ${st[0]}">${st[1]}</span>${r.actualOut ? '<br><span class="small">Out ' + fmt(r.actualOut) + '</span>' : ''}${r.actualIn ? '<br><span class="small">In ' + fmt(r.actualIn) + '</span>' : ''}</td><td class="w">${r.decidedBy ? esc(r.decidedBy) + '<br><span class="small">' + fmt(r.decisionAt) + (r.remarks ? ' · ' + esc(r.remarks) : '') + '</span>' : '<span class="small">Applied ' + fmt(r.createdAt) + '</span>'}</td><td>${actions(r)}</td></tr>`; }).join('');
     n = ROWS.length + ' requests';
   } else if (view === 'out') {
     head = ['Student', 'Dept / Year', 'Hostel', 'Out since', 'Reason', 'Expected back', 'Status'];
     rows = OUTS.map(o => `<tr><td><b>${esc(o.name)}</b><br><span class="small">${esc(o.reg)}</span></td><td>${esc(o.dept)}<br><span class="small">${esc(o.year)}</span></td><td>${GL[o.grp] || ''}</td><td>${fmt(o.since)}</td><td class="w">${o.type ? TL[o.type] + ' · ' : ''}${esc(o.reason || 'Gate scan (no request)')}${o.destination ? '<br><span class="small">📍 ' + esc(o.destination) + '</span>' : ''}</td><td>${o.to ? fmt(o.to) : '—'}</td><td><span class="badge ${o.overdue ? 'b-blk' : 'b-out'}">${o.overdue ? 'OVERDUE' : 'Out'}</span></td></tr>`).join('');
-    n = OUTS.length + ' students out';
+    n = OUTS.length + ' hostel students out';
   } else {
     head = ['Time', 'Student', 'Dept / Year', 'Hostel', 'Direction', 'Gate', 'Scanned by'];
     rows = EVS.map(e => `<tr><td>${esc(e.time)}</td><td><b>${esc(e.name)}</b><br><span class="small">${esc(e.reg)}</span></td><td>${esc(e.dept)} · ${esc(e.year)}</td><td>${GL[e.grp] || ''}</td><td><span class="badge ${e.direction === 'OUT' ? 'b-out' : 'b-app'}">${esc(e.direction)}</span></td><td>${esc(e.gate)}</td><td>${esc(e.by)}</td></tr>`).join('');
@@ -127,7 +134,7 @@ $('mOk').onclick = async () => {
 };
 $('csv').onclick = () => {
   const cell = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
-  const L = view === 'requests' ? [['Register', 'Name', 'Hostel', 'Dept', 'Year', 'Type', 'Category', 'From', 'To', 'Reason', 'Destination', 'Parent informed', 'Status', 'Decided by', 'Remarks', 'Out at', 'In at']].concat(ROWS.map(r => [r.reg, r.name, r.grp, r.dept, r.year, r.type, r.category, fmt(r.from), fmt(r.to), r.reason, r.destination, r.parentInformed ? 'Yes' : 'No', r.overdue ? 'OVERDUE' : r.status, r.decidedBy, r.remarks, fmt(r.actualOut), fmt(r.actualIn)]))
+  const L = view === 'requests' ? [['Register', 'Name', 'Student type', 'Hostel', 'Dept', 'Year', 'Type', 'Category', 'From', 'To', 'Reason', 'Destination', 'Parent informed', 'Status', 'Decided by', 'Remarks', 'Out at', 'In at']].concat(ROWS.map(r => [r.reg, r.name, r.studentType, r.grp, r.dept, r.year, r.type, r.category, fmt(r.from), fmt(r.to), r.reason, r.destination, r.parentInformed ? 'Yes' : 'No', r.overdue ? 'OVERDUE' : r.status, r.decidedBy, r.remarks, fmt(r.actualOut), fmt(r.actualIn)]))
     : view === 'out' ? [['Register', 'Name', 'Hostel', 'Out since', 'Expected back', 'Overdue']].concat(OUTS.map(o => [o.reg, o.name, o.grp, fmt(o.since), fmt(o.to), o.overdue ? 'Yes' : 'No']))
     : [['Time', 'Register', 'Name', 'Hostel', 'Direction', 'Gate']].concat(EVS.map(e => [e.time, e.reg, e.name, e.grp, e.direction, e.gate]));
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\uFEFF' + L.map(l => l.map(cell).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' })); a.download = 'hostel-' + view + '.csv'; a.click();

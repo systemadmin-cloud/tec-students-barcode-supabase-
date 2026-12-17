@@ -54,7 +54,7 @@ async function safeEqual(a: string, b: string) {
   for (let i = 0; i < Math.min(x.length, y.length); i++) d |= x.charCodeAt(i) ^ y.charCodeAt(i);
   return d === 0;
 }
-type Session = { r: 'admin' | 'staff' | 'warden' | 'principal' | 'official' | 'student'; n: string; e: number; s?: 'ALL' | 'BOYS' | 'GIRLS'; u?: string; un?: string; v?: number; b?: string; cd?: boolean };
+type Session = { r: 'admin' | 'staff' | 'warden' | 'principal' | 'official' | 'librarian' | 'student'; n: string; e: number; s?: 'ALL' | 'BOYS' | 'GIRLS'; u?: string; un?: string; v?: number; b?: string; cd?: boolean };
 async function issueToken(s: Session, secret: string) {
   const body = b64uStr(JSON.stringify(s));
   return body + '.' + (await hmac(secret, body));
@@ -64,7 +64,7 @@ async function verifyToken(token: unknown, secret: string): Promise<Session | nu
     const [body, sig] = String(token || '').split('.');
     if (!body || !sig || !(await safeEqual(sig, await hmac(secret, body)))) return null;
     const s = JSON.parse(fromB64uStr(body)) as Session;
-    return s.e > Date.now() && ['admin', 'staff', 'warden', 'principal', 'official', 'student'].includes(s.r) ? s : null;
+    return s.e > Date.now() && ['admin', 'staff', 'warden', 'principal', 'official', 'librarian', 'student'].includes(s.r) ? s : null;
   } catch (_) {
     return null;
   }
@@ -114,7 +114,9 @@ const WARDEN_ACTIONS = new Set(['whoami', 'wardenDashboard', 'listWardenRemarks'
 const NOTIF_ACTIONS = ['notifCount', 'notifList', 'notifSeen', 'pushSubscribe', 'pushUnsubscribe'];
 const HOSTEL_ACTIONS = new Set(['whoami', 'hostelOverview', 'hostelRequests', 'hostelMovements', 'hostelDecide', 'hostelSetStudentPassword', ...NOTIF_ACTIONS]);
 const STUDENT_ACTIONS = new Set(['studentMe', 'studentRequests', 'studentApply', 'studentCancel', 'studentChangePassword', ...NOTIF_ACTIONS]);
-const USER_ROLES = ['staff', 'warden', 'principal', 'official', 'admin'];
+const LIB_VIEW = new Set(['libOverview', 'libVisits', 'libLoans']);
+const LIB_ACTIONS = new Set(['whoami', 'libLookup', 'libVisit', 'libCheckout', ...LIB_VIEW]);
+const USER_ROLES = ['staff', 'warden', 'principal', 'official', 'librarian', 'admin'];
 
 /* Login roles: which secret holds the password, and what the token allows. */
 const LOGIN_ROLES: Record<string, { r: 'admin' | 'staff' | 'warden'; s?: 'ALL' | 'BOYS' | 'GIRLS'; env: string }> = {
@@ -268,7 +270,8 @@ Deno.serve(async (req) => {
       : session.r === 'warden' ? (WARDEN_ACTIONS.has(action) || HOSTEL_ACTIONS.has(action))
       : session.r === 'staff' ? STAFF_ACTIONS.has(action)
       : session.r === 'student' ? STUDENT_ACTIONS.has(action)
-      : HOSTEL_ACTIONS.has(action); /* principal, other authorities */
+      : session.r === 'librarian' ? LIB_ACTIONS.has(action)
+      : (HOSTEL_ACTIONS.has(action) || LIB_VIEW.has(action)); /* principal, other authorities: hostel + view-only library */
     if (!roleOk) {
       return out({ ok: false, code: 'FORBIDDEN', message: session.r === 'staff' && WARDEN_ACTIONS.has(action) ? 'Warden or Admin login required for this action.' : 'Admin login required for this action.' }, 403);
     }
@@ -877,6 +880,115 @@ Deno.serve(async (req) => {
       if (error) return out({ ok: false, message: error.message });
       await audit(actor, 'STUDENT_LOGIN_SET', s.barcode_id, { student: s.register_no });
       return out({ ok: true, name: s.student_name });
+    }
+
+    /* ================= LIBRARY: reader / borrow / return ================= */
+    const libWrite = session.r === 'librarian' || session.r === 'admin';
+    const libHint = ' (Run supabase/migrations/202612190001_library.sql in the Supabase SQL Editor first.)';
+    const libDayStart = () => new Date(indiaDay() + 'T00:00:00+05:30').toISOString();
+    const stuType = (s: any) => (isHostel(s.hostel_status) ? 'HOSTEL' : 'DAY_SCHOLAR');
+    const loanView = (x: any) => {
+      const end = x.returned_at ? new Date(x.returned_at).getTime() : Date.now();
+      return { id: x.id, reg: x.register_no, name: x.student_name, dept: x.department, year: x.year, studentType: x.student_type, title: x.book_title, accession: x.accession_no || '', borrowedAt: x.borrowed_at, dueAt: x.due_at, returnedAt: x.returned_at, status: x.status, daysLate: Math.max(0, Math.ceil((end - new Date(x.due_at).getTime()) / 86400000)), fine: Number(x.fine_amount || 0), remarks: x.remarks || '', issuedBy: x.issued_by || '', receivedBy: x.received_by || '' };
+    };
+    const visitView = (x: any) => ({ id: x.id, reg: x.register_no, name: x.student_name, dept: x.department, year: x.year, studentType: x.student_type, activity: x.activity, purpose: x.purpose || '', section: x.section || '', entryAt: x.entry_at, exitAt: x.exit_at, books: x.books_count || 0, by: x.recorded_by || '' });
+
+    if (action === 'libLookup') {
+      const s = await studentFor(code);
+      if (!s) return out({ ok: true, found: false, message: 'Student not found.' });
+      const [loans, inside] = await Promise.all([
+        db.from('library_loans').select('*').eq('barcode_id', s.barcode_id).eq('status', 'BORROWED').order('borrowed_at'),
+        db.from('library_visits').select('id,entry_at,purpose,section').eq('barcode_id', s.barcode_id).eq('activity', 'READ').is('exit_at', null).gte('entry_at', libDayStart()).order('entry_at', { ascending: false }).limit(1),
+      ]);
+      if (loans.error) return out({ ok: false, message: loans.error.message + libHint });
+      return out({ ok: true, found: true, student: { barcode: s.barcode_id, reg: s.register_no, name: s.student_name, dept: s.department, year: s.year, gender: s.gender, type: stuType(s), hostel: s.hostel_status, inst: s.institution, status: s.card_status }, loans: (loans.data || []).map(loanView), inside: inside.data?.[0] || null });
+    }
+    if (action === 'libVisit') {
+      if (!libWrite) return out({ ok: false, message: 'Only the librarian or admin can record library activity.' }, 403);
+      const act = String(p.activity || '').toUpperCase();
+      if (!['READ', 'BORROW', 'RETURN'].includes(act)) return out({ ok: false, message: 'Choose Reader, Borrow or Return.' });
+      const s = await studentFor(code);
+      if (!s) return out({ ok: false, message: 'Student not found.' });
+      if (String(s.card_status || 'ACTIVE').toUpperCase() !== 'ACTIVE') return out({ ok: false, message: 'Inactive card. Contact the administrator.' });
+      const purpose = String(p.purpose || '').trim().slice(0, 60), section = String(p.section || '').trim().slice(0, 40), now = nowISO(), vid = 'LV-' + crypto.randomUUID().slice(0, 8).toUpperCase();
+      const base = { barcode_id: s.barcode_id, register_no: s.register_no, student_name: s.student_name, gender: s.gender, department: s.department, year: s.year, student_type: stuType(s) };
+      let booksCount = 0, summary = '';
+      if (act === 'READ') {
+        const { data: open } = await db.from('library_visits').select('id').eq('barcode_id', s.barcode_id).eq('activity', 'READ').is('exit_at', null).gte('entry_at', libDayStart()).limit(1);
+        if (open?.length) return out({ ok: false, message: 'This student is already inside the library. Check out first.' });
+        summary = 'Reader entry recorded.';
+      } else if (act === 'BORROW') {
+        const books = (Array.isArray(p.books) ? p.books : []).map((b: any) => ({ title: String(b.title || '').trim().slice(0, 150), acc: String(b.accession || '').trim().slice(0, 40) })).filter((b: any) => b.title);
+        if (!books.length) return out({ ok: false, message: 'Enter at least one book title.' });
+        if (books.length > 5) return out({ ok: false, message: 'You can issue at most 5 books at a time.' });
+        if (books.some((b: any) => b.title.length < 2)) return out({ ok: false, message: 'Book title is too short.' });
+        const due = String(p.dueDate || '');
+        if (!DATE_RE.test(due) || due < indiaDay() || due > istDate(new Date(Date.now() + 120 * 86400000))) return out({ ok: false, message: 'Choose a due date from today up to 120 days ahead.' });
+        const { error } = await db.from('library_loans').insert(books.map((b: any) => ({ ...base, visit_id: vid, book_title: b.title, accession_no: b.acc || null, borrowed_at: now, due_at: `${due}T23:59:59+05:30`, issued_by: actor })));
+        if (error) return out({ ok: false, message: error.message + libHint });
+        booksCount = books.length; summary = `${booksCount} book(s) issued. Due ${due}.`;
+        background(notifyStudent(s.barcode_id, 'LIB_BORROW', '📕 Library book issued', `${books.map((b: any) => b.title).join(', ')} · due ${due}`, vid));
+      } else {
+        const ids = (Array.isArray(p.loanIds) ? p.loanIds : []).map(String).slice(0, 20);
+        if (!ids.length) return out({ ok: false, message: 'Select the books being returned.' });
+        const rate = Math.min(100, Math.max(0, Number(p.finePerDay || 0))) || 0;
+        const { data: loans, error } = await db.from('library_loans').select('*').eq('barcode_id', s.barcode_id).eq('status', 'BORROWED').in('id', ids);
+        if (error) return out({ ok: false, message: error.message + libHint });
+        if (!loans?.length) return out({ ok: false, message: 'Those books are not marked as borrowed by this student.' });
+        let fine = 0;
+        for (const l of loans) {
+          const late = Math.max(0, Math.ceil((Date.now() - new Date(l.due_at).getTime()) / 86400000)), f = late * rate; fine += f;
+          await db.from('library_loans').update({ status: 'RETURNED', returned_at: now, fine_amount: f, received_by: actor, remarks: String(p.remarks || '').trim().slice(0, 200) || null, return_visit_id: vid }).eq('id', l.id).eq('status', 'BORROWED');
+        }
+        booksCount = loans.length; summary = `${booksCount} book(s) returned.${fine ? ' Fine: ₹' + fine : ''}`;
+        background(notifyStudent(s.barcode_id, 'LIB_RETURN', '🔁 Library book returned', `${loans.map((l: any) => l.book_title).join(', ')}${fine ? ' · fine ₹' + fine : ''}`, vid));
+      }
+      const { error: ve } = await db.from('library_visits').insert({ id: vid, ...base, activity: act, purpose, section, entry_at: now, exit_at: act === 'READ' ? null : now, books_count: booksCount, recorded_by: actor });
+      if (ve) return out({ ok: false, message: ve.message + libHint });
+      await audit(actor, 'LIBRARY_' + act, s.barcode_id, { student: s.register_no, books: booksCount });
+      return out({ ok: true, message: summary, visitId: vid });
+    }
+    if (action === 'libCheckout') {
+      if (!libWrite) return out({ ok: false, message: 'Only the librarian or admin can record library activity.' }, 403);
+      const { data, error } = await db.from('library_visits').update({ exit_at: nowISO() }).eq('id', String(p.visitId || '')).is('exit_at', null).select('id').maybeSingle();
+      return out(error ? { ok: false, message: error.message } : data ? { ok: true } : { ok: false, message: 'Already checked out.' });
+    }
+    if (action === 'libOverview') {
+      const ds = libDayStart();
+      const cnt = async (q: any) => (await q).count || 0;
+      const head = () => db.from('library_visits').select('id', { count: 'exact', head: true }).gte('entry_at', ds);
+      const [readers, borrows, returns, insideRes, out_, overdue] = await Promise.all([
+        cnt(head().eq('activity', 'READ')), cnt(head().eq('activity', 'BORROW')), cnt(head().eq('activity', 'RETURN')),
+        db.from('library_visits').select('*').eq('activity', 'READ').is('exit_at', null).gte('entry_at', ds).order('entry_at', { ascending: false }).limit(200),
+        cnt(db.from('library_loans').select('id', { count: 'exact', head: true }).eq('status', 'BORROWED')),
+        cnt(db.from('library_loans').select('id', { count: 'exact', head: true }).eq('status', 'BORROWED').lt('due_at', nowISO())),
+      ]);
+      if (insideRes.error) return out({ ok: false, message: insideRes.error.message + libHint });
+      return out({ ok: true, readersToday: readers, borrowedToday: borrows, returnedToday: returns, booksOut: out_, overdue, inside: (insideRes.data || []).map(visitView) });
+    }
+    if (action === 'libVisits') {
+      let q = db.from('library_visits').select('*').order('entry_at', { ascending: false }).limit(1000);
+      const f = (k: string) => String(p[k] || '');
+      if (['READ', 'BORROW', 'RETURN'].includes(f('activity'))) q = q.eq('activity', f('activity'));
+      if (['HOSTEL', 'DAY_SCHOLAR'].includes(f('studentType'))) q = q.eq('student_type', f('studentType'));
+      if (f('dept')) q = q.eq('department', f('dept')); if (f('year')) q = q.eq('year', f('year'));
+      if (DATE_RE.test(f('fromDate'))) q = q.gte('entry_at', `${f('fromDate')}T00:00:00+05:30`);
+      if (DATE_RE.test(f('toDate'))) q = q.lt('entry_at', new Date(Date.parse(`${f('toDate')}T00:00:00+05:30`) + 86400000).toISOString());
+      const term = f('q').replace(/[%,()*]/g, ' ').trim(); if (term) q = q.or(`student_name.ilike.%${term}%,register_no.ilike.%${term}%`);
+      const { data, error } = await q;
+      return out(error ? { ok: false, message: error.message + libHint } : { ok: true, visits: (data || []).map(visitView) });
+    }
+    if (action === 'libLoans') {
+      let q = db.from('library_loans').select('*').order('borrowed_at', { ascending: false }).limit(1000);
+      const f = (k: string) => String(p[k] || ''), st = f('status');
+      if (st === 'OUT') q = q.eq('status', 'BORROWED'); else if (st === 'OVERDUE') q = q.eq('status', 'BORROWED').lt('due_at', nowISO()); else if (st === 'RETURNED') q = q.eq('status', 'RETURNED');
+      if (['HOSTEL', 'DAY_SCHOLAR'].includes(f('studentType'))) q = q.eq('student_type', f('studentType'));
+      if (f('dept')) q = q.eq('department', f('dept')); if (f('year')) q = q.eq('year', f('year'));
+      if (DATE_RE.test(f('fromDate'))) q = q.gte('borrowed_at', `${f('fromDate')}T00:00:00+05:30`);
+      if (DATE_RE.test(f('toDate'))) q = q.lt('borrowed_at', new Date(Date.parse(`${f('toDate')}T00:00:00+05:30`) + 86400000).toISOString());
+      const term = f('q').replace(/[%,()*]/g, ' ').trim(); if (term) q = q.or(`student_name.ilike.%${term}%,register_no.ilike.%${term}%,book_title.ilike.%${term}%,accession_no.ilike.%${term}%`);
+      const { data, error } = await q;
+      return out(error ? { ok: false, message: error.message + libHint } : { ok: true, loans: (data || []).map(loanView) });
     }
 
     /* ================= USER ACCOUNTS + ACTIVITY LOG (admin only) ================= */

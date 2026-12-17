@@ -7,7 +7,7 @@
 window.TEC_AUTH = (function () {
   const KEY = 'tecSession';
   const tag = document.currentScript;
-  const need = ['admin', 'warden', 'hostel'].includes(tag && tag.dataset.role) ? tag.dataset.role : 'staff';
+  const need = ['admin', 'warden', 'hostel', 'library'].includes(tag && tag.dataset.role) ? tag.dataset.role : 'staff';
 
   function load() {
     try {
@@ -22,6 +22,7 @@ window.TEC_AUTH = (function () {
     if (!s) return false;
     if (s.role === 'admin') return true;
     if (need === 'warden') return s.role === 'warden';
+    if (need === 'library') return ['librarian', 'principal', 'official'].includes(s.role);   // library page (principal / others view only)
     if (need === 'hostel') return ['warden', 'principal', 'official'].includes(s.role);   // hostel monitoring page
     if (need === 'staff') return s.role === 'staff';
     return false;
@@ -29,6 +30,7 @@ window.TEC_AUTH = (function () {
   const ROLE_OPTIONS = {
     staff: [['staff', 'Shared password - Staff'], ['admin', 'Shared password - Admin']],
     admin: [['admin', 'Shared password - Admin']],
+    library: [['admin', 'Shared password - Admin']],
     hostel: [['warden', 'Shared password - Warden (all hostels)'], ['warden_boys', 'Shared password - Boys hostel warden'], ['warden_girls', 'Shared password - Girls hostel warden'], ['admin', 'Shared password - Admin']],
     warden: [['warden', 'Shared password - Warden (all hostels)'], ['warden_boys', 'Shared password - Boys hostel warden'], ['warden_girls', 'Shared password - Girls hostel warden'], ['admin', 'Shared password - Admin']]
   };

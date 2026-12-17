@@ -27,7 +27,7 @@ table{border-collapse:collapse;width:100%}th,td{padding:8px 9px;border-bottom:1p
       <div class="grid">
         <div><label>Full name</label><input id="cName" placeholder="e.g. Murugan (Security)"></div>
         <div><label>Username (small letters, no spaces)</label><input id="cUser" placeholder="e.g. murugan" autocapitalize="none" spellcheck="false"></div>
-        <div><label>Role</label><select id="cRole"><option value="staff">Staff - scanner, security desk, reports, student master</option><option value="warden">Warden - warden dashboard and hostel monitoring</option><option value="principal">Principal - hostel monitoring (can approve)</option><option value="official">Other authority (HOD / dean / director) - hostel monitoring</option><option value="admin">Admin - everything</option></select></div>
+        <div><label>Role</label><select id="cRole"><option value="staff">Staff - scanner, security desk, reports, student master</option><option value="warden">Warden - warden dashboard and hostel monitoring</option><option value="principal">Principal - hostel monitoring (can approve)</option><option value="official">Other authority (HOD / dean / director) - hostel monitoring</option><option value="librarian">Librarian - library page</option><option value="admin">Admin - everything</option></select></div>
         <div id="cDecideBox" class="hidden"><label><input type="checkbox" id="cDecide" style="width:auto"> Can approve / reject requests (otherwise view only)</label></div>
         <div id="cScopeBox" class="hidden"><label>Warden of</label><select id="cScope"><option value="ALL">All hostels</option><option value="BOYS">Boys hostel</option><option value="GIRLS">Girls hostel</option></select></div>
         <div><label>Password (minimum 8 characters)</label><div class="row"><div><input id="cPass" type="text" autocomplete="off" placeholder="Type or generate"></div><button class="b alt" id="cGen" type="button">Generate</button></div></div>
@@ -45,7 +45,7 @@ table{border-collapse:collapse;width:100%}th,td{padding:8px 9px;border-bottom:1p
       <div class="grid" style="margin-top:8px">
         <div><label>From date</label><input type="date" id="aFrom"></div><div><label>To date</label><input type="date" id="aTo"></div>
         <div><label>User (name or username)</label><input id="aActor" list="userList" placeholder="All users"></div>
-        <div><label>Activity</label><select id="aAct"><option value="">All</option><option value="LOGIN">Logins (LOGIN)</option><option value="LOGIN_FAILED">Wrong passwords (LOGIN_FAILED)</option><option value="PHONE_VIEWED">Phone numbers viewed</option><option value="WARDEN_">Warden remarks and decisions</option><option value="HOSTEL_REQUEST_">Hostel leave / permission / outing requests</option><option value="STUDENT_">Student portal logins</option><option value="OUTING_">Outing decisions</option><option value="USER_">User changes</option><option value="SETTINGS">Setting changes</option></select></div>
+        <div><label>Activity</label><select id="aAct"><option value="">All</option><option value="LOGIN">Logins (LOGIN)</option><option value="LOGIN_FAILED">Wrong passwords (LOGIN_FAILED)</option><option value="PHONE_VIEWED">Phone numbers viewed</option><option value="WARDEN_">Warden remarks and decisions</option><option value="HOSTEL_REQUEST_">Hostel leave / permission / outing requests</option><option value="STUDENT_">Student portal logins</option><option value="LIBRARY_">Library activity</option><option value="OUTING_">Outing decisions</option><option value="USER_">User changes</option><option value="SETTINGS">Setting changes</option></select></div>
       </div>
       <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap"><button class="b" id="aGo">Show</button><button class="b alt" id="aToday">Today</button><button class="b alt" data-csv="aBody,aHead">⬇ CSV</button><span class="small" id="aCount" style="align-self:center"></span></div>
     </div>
@@ -71,7 +71,7 @@ table{border-collapse:collapse;width:100%}th,td{padding:8px 9px;border-bottom:1p
   <h3 id="eTitle" style="margin:0 0 8px;color:#7d0040"></h3>
   <div class="grid" style="grid-template-columns:1fr">
     <div><label>Full name</label><input id="eName"></div>
-    <div><label>Role</label><select id="eRole"><option value="staff">Staff</option><option value="warden">Warden</option><option value="principal">Principal</option><option value="official">Other authority</option><option value="admin">Admin</option></select></div>
+    <div><label>Role</label><select id="eRole"><option value="staff">Staff</option><option value="warden">Warden</option><option value="principal">Principal</option><option value="official">Other authority</option><option value="librarian">Librarian</option><option value="admin">Admin</option></select></div>
     <div id="eDecideBox" class="hidden"><label><input type="checkbox" id="eDecide" style="width:auto"> Can approve / reject requests</label></div>
     <div id="eScopeBox" class="hidden"><label>Warden of</label><select id="eScope"><option value="ALL">All hostels</option><option value="BOYS">Boys hostel</option><option value="GIRLS">Girls hostel</option></select></div>
     <div><label><input type="checkbox" id="eEnabled" style="width:auto"> Account active (untick to block login)</label></div>
@@ -88,7 +88,7 @@ table{border-collapse:collapse;width:100%}th,td{padding:8px 9px;border-bottom:1p
 const $ = id => document.getElementById(id);
 const call = (action, extra = {}) => TEC_SUPABASE_API(Object.assign({ action }, extra));
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const SC = { ALL: 'All hostels', BOYS: 'Boys hostel', GIRLS: 'Girls hostel' }, RL = { staff: 'Staff', warden: 'Warden', principal: 'Principal', official: 'Other authority', admin: 'Admin' };
+const SC = { ALL: 'All hostels', BOYS: 'Boys hostel', GIRLS: 'Girls hostel' }, RL = { staff: 'Staff', warden: 'Warden', principal: 'Principal', official: 'Other authority', librarian: 'Librarian', admin: 'Admin' };
 let USERS = [], ME = '', editing = null;
 const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
 const fmt = v => v ? new Date(v).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) : '-';
@@ -115,7 +115,7 @@ $('cSave').onclick = async () => {
   if (!body.displayName || !body.username || !body.password) return note('cMsg', 'Please fill name, username and password.', 'err');
   $('cSave').disabled = true; const r = await call('createUser', body); $('cSave').disabled = false;
   if (!r.ok) return note('cMsg', esc(r.message || 'Could not create.'), 'err');
-  $('cMsg').innerHTML = '<div class="msg good">Login created. Give these details to the user (the password cannot be seen again):</div><div class="cred" id="credBox">Name: ' + esc(body.displayName) + '\nUsername: ' + esc(body.username) + '\nPassword: ' + esc(body.password) + '\nRole: ' + RL[body.role] + (body.role === 'warden' ? ' (' + SC[body.scope] + ')' : '') + '\nLogin page: ' + location.origin + (['warden', 'principal', 'official'].includes(body.role) ? '/hostel.html' : '/') + '</div><button class="b alt sm" id="copyCred" style="margin-top:6px">Copy</button>';
+  $('cMsg').innerHTML = '<div class="msg good">Login created. Give these details to the user (the password cannot be seen again):</div><div class="cred" id="credBox">Name: ' + esc(body.displayName) + '\nUsername: ' + esc(body.username) + '\nPassword: ' + esc(body.password) + '\nRole: ' + RL[body.role] + (body.role === 'warden' ? ' (' + SC[body.scope] + ')' : '') + '\nLogin page: ' + location.origin + (body.role === 'librarian' ? '/library.html' : ['warden', 'principal', 'official'].includes(body.role) ? '/hostel.html' : '/') + '</div><button class="b alt sm" id="copyCred" style="margin-top:6px">Copy</button>';
   $('copyCred').onclick = () => { navigator.clipboard && navigator.clipboard.writeText($('credBox').innerText); $('copyCred').textContent = 'Copied'; };
   ['cName', 'cUser', 'cPass'].forEach(i => $(i).value = ''); loadUsers();
 };

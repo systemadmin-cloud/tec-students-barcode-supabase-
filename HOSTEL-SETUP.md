@@ -21,3 +21,6 @@ Gate scanner: approved request lets the student go OUT (when warden approval is 
 
 ## Phones
 Android Chrome: works directly. iPhone: Share -> Add to Home Screen, open from the icon (iOS 16.4+).
+
+## Library (library.html)
+Run `supabase/migrations/202612190001_library.sql`, deploy `tec-api` again. In Users & activity create a user with role **Librarian**; they log in at `/library.html`. Principal / other authorities can open it view-only.

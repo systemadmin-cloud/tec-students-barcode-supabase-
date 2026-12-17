@@ -1,0 +1,160 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TEC Hostel · Student</title><meta name="theme-color" content="#bb005c"><link rel="icon" href="icon-192.png"><link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icon-192.png">
+<style>
+:root{--brand:#bb005c;--dark:#7d0040;--plum:#2d0a1d;--blush:#fbf1f6;--line:#ecd5e1;--muted:#7a6571}
+*{box-sizing:border-box}body{margin:0;background:var(--blush);color:#26121c;font-family:'Nunito Sans',Arial,sans-serif;font-size:15px;padding-bottom:40px}
+.top{background:var(--dark);color:#fff;padding:12px 14px;display:flex;align-items:center;justify-content:space-between;gap:10px;position:sticky;top:0;z-index:50}
+.top h1{margin:0;font-size:17px}.top small{opacity:.85;display:block;font-size:12px}
+.ib{position:relative;border:0;background:#fff;color:var(--dark);border-radius:50%;width:40px;height:40px;font-size:18px;cursor:pointer}
+#badge{position:absolute;top:-4px;right:-4px;min-width:19px;height:19px;border-radius:10px;background:#c0002f;color:#fff;font-size:11px;font-weight:800;display:none;align-items:center;justify-content:center;padding:0 5px}
+.wrap{max-width:560px;margin:0 auto;padding:12px}
+.box{background:#fff;border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:12px;box-shadow:0 6px 20px rgba(125,0,64,.06)}
+.box h2{margin:0 0 10px;font-size:17px;color:var(--plum)}
+label{display:block;font-weight:700;font-size:13px;margin:10px 0 4px}
+input,select,textarea{width:100%;padding:12px;border:1.5px solid #d9c3cf;border-radius:10px;font:inherit;background:#fff}
+input:focus,select:focus,textarea:focus{outline:none;border-color:var(--brand);box-shadow:0 0 0 3px rgba(187,0,92,.15)}
+.btn{width:100%;margin-top:14px;padding:13px;border:0;border-radius:10px;background:var(--brand);color:#fff;font:inherit;font-weight:800;font-size:16px;cursor:pointer}
+.btn:disabled{opacity:.6}.btn.alt{background:#fff;color:var(--dark);border:1.5px solid var(--brand)}.btn.sm{width:auto;margin:0;padding:7px 12px;font-size:13px}.btn.red{background:#c0002f}
+.seg{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.seg button{padding:11px 4px;border:1.5px solid #d9b9ca;background:#fff;border-radius:10px;font:inherit;font-weight:800;color:var(--dark);cursor:pointer}.seg button.on{background:var(--brand);color:#fff;border-color:var(--brand)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}@media(max-width:420px){.two{grid-template-columns:1fr}}
+.msg{padding:10px 12px;border-radius:10px;margin-top:12px;font-weight:600}.msg.err{background:#ffe1e6;color:#a40027}.msg.ok{background:#dcfce7;color:#166534}.msg.info{background:#f9e3ee;color:var(--dark)}
+.hero{border-left:6px solid #168a3c}.hero.out{border-color:#d9650a}.hero.red{border-color:#c0002f}.hero.pend{border-color:#b27a00}.hero b{font-size:17px}
+.badge{display:inline-block;padding:3px 10px;border-radius:12px;font-weight:800;font-size:12px}
+.b-pend{background:#fff1c7;color:#8a5a00}.b-app{background:#d7f5df;color:#0f6b2d}.b-rej{background:#ffd9df;color:#a40027}.b-out{background:#ffe8d2;color:#b24d00}.b-in{background:#dff0ff;color:#0b4f8a}.b-no{background:#eee;color:#666}.b-blk{background:#c0002f;color:#fff}
+.req{border:1px solid var(--line);border-radius:12px;padding:12px;margin-top:10px}.req .h{display:flex;justify-content:space-between;gap:8px;align-items:center}.req .s{color:var(--muted);font-size:13px;margin-top:4px}
+.tabs{display:flex;gap:6px;margin-bottom:12px}.tabs button{flex:1;padding:10px;border:1.5px solid #d9b9ca;background:#fff;border-radius:10px;font:inherit;font-weight:800;color:var(--dark)}.tabs button.on{background:var(--brand);color:#fff;border-color:var(--brand)}
+.npanel{position:fixed;right:8px;top:62px;width:min(380px,calc(100vw - 16px));max-height:72vh;overflow:auto;background:#fff;border:1px solid var(--line);border-radius:14px;box-shadow:0 14px 40px rgba(125,0,64,.3);z-index:100}
+.npanel h3{margin:0;padding:12px 14px;border-bottom:1px solid #f1e3ea;color:var(--dark);display:flex;justify-content:space-between;align-items:center;font-size:15px}
+.ni{padding:10px 14px;border-bottom:1px solid #f6ecf1}.ni.un{background:#fff6fa;border-left:4px solid var(--brand)}.ni b{display:block}.ni span{color:var(--muted);font-size:12px}
+#toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--plum);color:#fff;padding:12px 18px;border-radius:12px;font-weight:700;z-index:200;display:none;max-width:92vw}
+.small{font-size:12px;color:var(--muted)}[hidden]{display:none!important}
+</style></head><body>
+<div id="authView"><div class="wrap" style="margin-top:20px">
+  <div style="text-align:center;margin-bottom:14px"><img src="icon-192.png" width="84" height="84" alt="" style="border-radius:50%;background:#fff"><h1 style="margin:8px 0 0;color:var(--dark);font-size:22px">Thangavelu Engineering College</h1><div class="small">Leave · Permission · Outing</div></div>
+  <div class="box"><div class="tabs"><button id="tLogin" class="on">Login</button><button id="tAct">First time? Activate</button></div>
+    <form id="loginForm"><label>Register number</label><input id="lReg" inputmode="numeric" autocomplete="username" required><label>Password</label><input id="lPw" type="password" autocomplete="current-password" required><button class="btn" id="lGo">Login</button></form>
+    <form id="actForm" hidden><div class="small">Use the mobile number registered with the college. Then choose your own password.</div><label>Register number</label><input id="aReg" inputmode="numeric" required><label>Your registered mobile number</label><input id="aMob" type="tel" inputmode="numeric" placeholder="10 digit number" required><label>Choose a password (min 6 characters)</label><input id="aPw" type="password" autocomplete="new-password" required><button class="btn" id="aGo">Activate and login</button></form>
+    <div id="authMsg"></div></div>
+</div></div>
+
+<div id="appView" hidden>
+  <div class="top"><div><h1 id="hName"></h1><small id="hSub"></small></div><div style="display:flex;gap:8px"><button class="ib" id="menuBtn" aria-label="Menu">⚙️</button><button class="ib" id="bell" aria-label="Notifications">🔔<span id="badge">0</span></button></div></div>
+  <div class="npanel" id="npanel" hidden><h3>Notifications <button class="btn sm alt" id="markRead">Mark all read</button></h3><div id="nlist"></div></div>
+  <div class="npanel" id="menu" hidden style="padding:12px"><button class="btn alt" id="pushBtn" style="margin:0 0 10px" hidden></button><div id="pushHint" class="small" hidden></div>
+    <details><summary style="font-weight:800;cursor:pointer;padding:8px 0">Change password</summary><label>Current password</label><input id="oPw" type="password"><label>New password</label><input id="nPw" type="password"><button class="btn" id="pwGo">Change password</button><div id="pwMsg"></div></details>
+    <button class="btn red" id="logout" style="margin-top:10px">Logout</button></div>
+  <div class="wrap">
+    <div class="box hero" id="hero"></div>
+    <div class="box"><h2>New request</h2>
+      <div class="seg" id="typeSeg"><button data-t="LEAVE" class="on">🏠 Leave</button><button data-t="OUTING">🚶 Outing</button><button data-t="PERMISSION">📝 Permission</button></div>
+      <div class="small" id="typeHelp" style="margin-top:8px"></div>
+      <form id="reqForm">
+        <label>Reason type</label><select id="rCat"></select>
+        <div class="two"><div><label>From</label><input type="datetime-local" id="rFrom" required></div><div><label id="toLbl">To (return)</label><input type="datetime-local" id="rTo" required></div></div>
+        <div class="small" id="dur"></div>
+        <div id="destBox"><label>Destination</label><input id="rDest" maxlength="120" placeholder="Place you are going to"></div>
+        <label>Reason</label><textarea id="rReason" rows="3" maxlength="300" placeholder="Write the reason clearly" required></textarea>
+        <label style="display:flex;gap:8px;align-items:center;font-weight:600"><input type="checkbox" id="rParent" style="width:auto"> My parent / guardian has been informed</label>
+        <button class="btn" id="rGo">Send request</button><div id="reqMsg"></div></form></div>
+    <div class="box"><h2>My requests</h2><div id="list"><div class="small">Loading…</div></div></div>
+  </div>
+</div>
+<div id="toast"></div>
+<script src="config.js"></script><script src="api.js"></script><script src="push-client.js"></script>
+<script>
+const $ = id => document.getElementById(id), api = STU.api, SW = 'push-sw.js';
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = v => v ? new Date(v).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: true }) : '';
+const TL = { LEAVE: '🏠 Leave', OUTING: '🚶 Outing', PERMISSION: '📝 Permission' };
+const SB = { PENDING: ['b-pend', 'Waiting'], APPROVED: ['b-app', 'Approved'], OUT: ['b-out', 'Out'], COMPLETED: ['b-in', 'Returned'], REJECTED: ['b-rej', 'Rejected'], CANCELLED: ['b-no', 'Cancelled'], OVERDUE: ['b-blk', 'OVERDUE'] };
+const DCATS = { LEAVE: ['Medical', 'Family function', 'Emergency', 'Other'], PERMISSION: ['Early leave', 'Late entry', 'Medical / hospital', 'Project / academic work', 'Event / OD (on duty)', 'Other'] };
+const CATS = { LEAVE: ['Home visit', 'Medical', 'Family function', 'Emergency', 'Other'], OUTING: ['Shopping', 'Relative / friend visit', 'Temple / Church', 'Personal work', 'Other'], PERMISSION: ['Late return', 'Medical / hospital', 'Project / academic work', 'Event / competition', 'Other'] };
+const HELP = { LEAVE: 'Going home or away for one or more days.', OUTING: 'Going out and coming back on the same day.', PERMISSION: 'Special permission (early leave, late entry, hospital, event...). Up to 24 hours.' };
+const istNow = (addH = 0) => new Date(Date.now() + 5.5 * 3600e3 + addH * 3600e3).toISOString().slice(0, 16);
+const toISO = v => new Date(v + ':00+05:30').toISOString();
+let DAY = false, TYPE = 'LEAVE', lastUnread = null, REQS = [];
+function msg(id, t, c) { $(id).innerHTML = t ? `<div class="msg ${c}">${esc(t)}</div>` : ''; }
+function toast(t) { const e = $('toast'); e.textContent = t; e.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => e.style.display = 'none', 5000); }
+
+/* ----- login / activate ----- */
+$('tLogin').onclick = () => { $('tLogin').className = 'on'; $('tAct').className = ''; $('loginForm').hidden = false; $('actForm').hidden = true; msg('authMsg'); };
+$('tAct').onclick = () => { $('tAct').className = 'on'; $('tLogin').className = ''; $('loginForm').hidden = true; $('actForm').hidden = false; msg('authMsg'); };
+async function authDone(r) { if (!r.ok) return msg('authMsg', r.message, 'err'); STU.save({ token: r.token, exp: r.expiresAt, name: r.name }); location.reload(); }
+$('loginForm').onsubmit = async e => { e.preventDefault(); $('lGo').disabled = true; msg('authMsg', 'Checking…', 'info'); const r = await api({ action: 'studentLogin', register: $('lReg').value.trim(), password: $('lPw').value }); $('lGo').disabled = false; authDone(r); };
+$('actForm').onsubmit = async e => { e.preventDefault(); $('aGo').disabled = true; msg('authMsg', 'Checking…', 'info'); const r = await api({ action: 'studentActivate', register: $('aReg').value.trim(), mobile: $('aMob').value.trim(), password: $('aPw').value }); $('aGo').disabled = false; authDone(r); };
+
+/* ----- request form ----- */
+function setType(t) {
+  TYPE = t; [...$('typeSeg').children].forEach(b => b.classList.toggle('on', b.dataset.t === t));
+  $('rCat').innerHTML = (DAY ? DCATS : CATS)[t].map(c => `<option>${c}</option>`).join(''); $('typeHelp').textContent = HELP[t];
+  $('destBox').hidden = t === 'PERMISSION'; $('rFrom').value = istNow(t === 'LEAVE' ? 1 : 0.5); $('rTo').value = istNow(t === 'LEAVE' ? 49 : t === 'OUTING' ? 5 : 3); dur();
+}
+$('typeSeg').onclick = e => { const b = e.target.closest('[data-t]'); if (b) setType(b.dataset.t); };
+function dur() { const a = Date.parse(toISO($('rFrom').value || istNow())), b = Date.parse(toISO($('rTo').value || istNow())); const h = (b - a) / 3600e3; $('dur').textContent = h > 0 ? 'Duration: ' + (h >= 24 ? (h / 24).toFixed(1).replace('.0', '') + ' day(s)' : h.toFixed(1).replace('.0', '') + ' hour(s)') : ''; }
+$('rFrom').onchange = $('rTo').onchange = dur;
+$('reqForm').onsubmit = async e => {
+  e.preventDefault(); $('rGo').disabled = true; msg('reqMsg');
+  const r = await api({ action: 'studentApply', type: TYPE, category: $('rCat').value, from: toISO($('rFrom').value), to: toISO($('rTo').value), destination: $('rDest').value.trim(), reason: $('rReason').value.trim(), parentInformed: $('rParent').checked });
+  $('rGo').disabled = false; if (!r.ok) return msg('reqMsg', r.message, 'err');
+  msg('reqMsg', 'Request sent. The warden has been notified.', 'ok'); $('rReason').value = ''; $('rDest').value = ''; refresh();
+};
+
+/* ----- dashboard ----- */
+function hero(active) {
+  const out = active.find(x => x.status === 'OUT'), ap = active.filter(x => x.status === 'APPROVED'), pe = active.filter(x => x.status === 'PENDING');
+  let cls = '', h;
+  if (out) { cls = out.overdue ? 'red' : 'out'; h = `<b>${out.overdue ? '⚠️ Return overdue' : '🚪 You are out'}</b><div class="small">${TL[out.type]} · return by ${fmt(out.to)}</div>`; }
+  else if (ap.length) { cls = ''; h = `<b>✅ ${TL[ap[0].type]} approved</b><div class="small">${fmt(ap[0].from)} to ${fmt(ap[0].to)}. Show your ID at the gate.</div>`; }
+  else if (pe.length) { cls = 'pend'; h = `<b>⏳ ${pe.length} request(s) waiting</b><div class="small">You will get a notification when the warden decides.</div>`; }
+  else h = DAY ? '<b>🎓 No active request</b><div class="small">Apply below when you need leave or permission.</div>' : '<b>🏠 You are in the hostel</b><div class="small">No active request.</div>';
+  $('hero').className = 'box hero ' + cls; $('hero').innerHTML = h;
+}
+function listHtml() {
+  $('list').innerHTML = REQS.map(r => { const st = SB[r.overdue ? 'OVERDUE' : r.status] || ['b-no', r.status]; return `<div class="req"><div class="h"><b>${TL[r.type]}${r.category ? ' · ' + esc(r.category) : ''}</b><span class="badge ${st[0]}">${st[1]}</span></div><div class="s">${fmt(r.from)} → ${fmt(r.to)}${r.destination ? ' · 📍 ' + esc(r.destination) : ''}</div><div class="s">${esc(r.reason)}</div>${r.decidedBy ? `<div class="s">By ${esc(r.decidedBy)} · ${fmt(r.decisionAt)}${r.remarks ? ' — “' + esc(r.remarks) + '”' : ''}</div>` : ''}${r.actualOut ? `<div class="s">Out ${fmt(r.actualOut)}${r.actualIn ? ' · In ' + fmt(r.actualIn) : ''}</div>` : ''}${['PENDING', 'APPROVED'].includes(r.status) ? `<div style="margin-top:8px"><button class="btn sm alt" data-c="${esc(r.id)}">Cancel request</button></div>` : ''}</div>`; }).join('') || '<div class="small">No requests yet.</div>';
+}
+$('list').onclick = async e => { const b = e.target.closest('[data-c]'); if (!b || !confirm('Cancel this request?')) return; b.disabled = true; const r = await api({ action: 'studentCancel', requestId: b.dataset.c }); toast(r.ok ? 'Request cancelled.' : r.message); refresh(); };
+async function refresh() {
+  const [me, rq] = await Promise.all([api({ action: 'studentMe' }), api({ action: 'studentRequests' })]);
+  if (me.ok) {
+    const d = me.student.type === 'DAY_SCHOLAR';
+    if (d !== DAY) { DAY = d; $('typeSeg').querySelector('[data-t=OUTING]').hidden = d; setType(d && TYPE === 'OUTING' ? 'LEAVE' : TYPE); }
+    $('hName').textContent = me.student.name; $('hSub').textContent = `${me.student.reg} · ${me.student.dept} · ${me.student.year} · ${d ? 'Day scholar' : 'Hostel'}`; hero(me.active); count(me.unread);
+  }
+  if (rq.ok) { REQS = rq.requests; listHtml(); }
+}
+
+/* ----- notifications ----- */
+function count(n) { const b = $('badge'); b.textContent = n > 99 ? '99+' : n; b.style.display = n > 0 ? 'flex' : 'none'; document.title = (n > 0 ? '(' + n + ') ' : '') + 'TEC Hostel · Student'; TEC_PUSH.badge(n); }
+async function poll() {
+  const r = await api({ action: 'notifCount' }); if (!r.ok) return; count(r.unread);
+  if (lastUnread !== null && r.unread > lastUnread) { toast('🔔 You have a new update'); TEC_PUSH.beep(); refresh(); }
+  lastUnread = r.unread;
+}
+setInterval(poll, 15000); document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
+navigator.serviceWorker && navigator.serviceWorker.addEventListener('message', e => { if (e.data && e.data.type === 'push') { TEC_PUSH.beep(); poll(); } });
+async function closeBell() { $('npanel').hidden = true; await api({ action: 'notifSeen' }); count(0); lastUnread = 0; }
+$('bell').onclick = async () => {
+  $('menu').hidden = true; if (!$('npanel').hidden) return closeBell();
+  $('npanel').hidden = false; $('nlist').innerHTML = '<div class="ni small">Loading…</div>';
+  const r = await api({ action: 'notifList' });
+  $('nlist').innerHTML = r.ok ? (r.items.map(i => `<div class="ni ${i.unread ? 'un' : ''}"><b>${esc(i.title)}</b>${esc(i.body)}<br><span>${fmt(i.created_at)}</span></div>`).join('') || '<div class="ni small">No notifications yet.</div>') : `<div class="ni">${esc(r.message)}</div>`;
+};
+$('markRead').onclick = closeBell;
+
+/* ----- menu: alerts, password, logout ----- */
+$('menuBtn').onclick = () => { $('npanel').hidden = true; $('menu').hidden = !$('menu').hidden; };
+$('logout').onclick = async () => { try { await TEC_PUSH.disable(api, SW); } catch (_) {} STU.clear(); location.reload(); };
+$('pwGo').onclick = async () => { const r = await api({ action: 'studentChangePassword', oldPassword: $('oPw').value, newPassword: $('nPw').value }); if (r.ok) { STU.save({ token: r.token, exp: r.expiresAt, name: STU.load().name }); $('oPw').value = $('nPw').value = ''; } msg('pwMsg', r.ok ? 'Password changed.' : r.message, r.ok ? 'ok' : 'err'); };
+async function pushUi() {
+  const s = await TEC_PUSH.state(SW), b = $('pushBtn');
+  if (s === 'unsupported') { if (/iphone|ipad/i.test(navigator.userAgent)) { $('pushHint').hidden = false; $('pushHint').textContent = 'iPhone: tap Share → "Add to Home Screen", then open the app from the Home Screen icon to get notifications.'; } return; }
+  b.hidden = false; b.dataset.s = s; b.textContent = s === 'on' ? '🔕 Turn off phone alerts' : s === 'denied' ? '🔔 Alerts blocked in settings' : '🔔 Get alerts on this phone';
+  if (s === 'on') TEC_PUSH.sync(api, SW);
+}
+$('pushBtn').onclick = async () => {
+  const s = $('pushBtn').dataset.s; if (s === 'denied') return toast('Allow notifications for this site in your phone / browser settings.');
+  if (s === 'on') await TEC_PUSH.disable(api, SW); else { const r = await TEC_PUSH.enable(api, SW); toast(r.ok ? '🔔 Alerts are on.' : r.message); }
+  pushUi();
+};
+
+if (STU.load()) { $('authView').hidden = true; $('appView').hidden = false; setType('LEAVE'); refresh(); poll(); pushUi(); }
+</script></body></html>

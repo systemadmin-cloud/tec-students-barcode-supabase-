@@ -1,0 +1,1 @@
+{"name":"TEC Hostel Monitoring","short_name":"TEC Hostel","description":"Hostel leave, permission and outing monitoring","start_url":"./hostel.html","scope":"./","display":"standalone","background_color":"#fbf1f6","theme_color":"#7d0040","icons":[{"src":"icon-192.png","sizes":"192x192","type":"image/png"},{"src":"icon-512.png","sizes":"512x512","type":"image/png"}]}

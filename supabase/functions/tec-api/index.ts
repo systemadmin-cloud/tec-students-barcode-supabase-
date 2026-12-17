@@ -1,0 +1,1135 @@
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+
+/* ------------------------------------------------------------------ */
+/*  Basics                                                             */
+/* ------------------------------------------------------------------ */
+const cors = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization,apikey,content-type,x-region',
+  'Access-Control-Allow-Methods': 'POST,OPTIONS',
+  /* Browser remembers the permission check for 2 hours, so a scan is ONE request instead of two. */
+  'Access-Control-Max-Age': '7200',
+};
+const out = (x: unknown, status = 200) =>
+  new Response(JSON.stringify(x), { status, headers: { ...cors, 'Content-Type': 'application/json' } });
+
+const nowISO = () => new Date().toISOString();
+const TZ = 'Asia/Kolkata';
+const fmtDate = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' });
+const fmtTime = new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
+const istDate = (v: unknown) => (v ? fmtDate.format(new Date(v as string)) : '');
+const istTime = (v: unknown) => (v ? fmtTime.format(new Date(v as string)) : '');
+const indiaDay = () => fmtDate.format(new Date());
+const withIST = (x: any) => ({ ...x, date: istDate(x.timestamp), time: istTime(x.timestamp) });
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/* Run slow work (Google Sheets mirror) AFTER the response has been sent.
+   EdgeRuntime.waitUntil keeps the worker alive until the promise settles. */
+declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void } | undefined;
+const background = (p: Promise<unknown>) => {
+  const safe = p.catch((e) => console.error('background task failed:', e));
+  try { EdgeRuntime!.waitUntil(safe); } catch (_) { /* local dev: runs un-awaited */ }
+};
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/* ------------------------------------------------------------------ */
+/*  Authentication (password -> signed token)                          */
+/*  Secrets: ADMIN_PASSWORD, STAFF_PASSWORD, TOKEN_SECRET              */
+/* ------------------------------------------------------------------ */
+const SESSION_MS = 12 * 60 * 60 * 1000;
+const enc = new TextEncoder();
+const b64u = (buf: ArrayBuffer | Uint8Array) =>
+  btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const b64uStr = (s: string) => b64u(enc.encode(s));
+const fromB64uStr = (s: string) =>
+  new TextDecoder().decode(Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0)));
+
+async function hmac(secret: string, data: string) {
+  const key = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return b64u(await crypto.subtle.sign('HMAC', key, enc.encode(data)));
+}
+async function safeEqual(a: string, b: string) {
+  const [x, y] = await Promise.all([hmac('cmp', a), hmac('cmp', b)]);
+  let d = x.length ^ y.length;
+  for (let i = 0; i < Math.min(x.length, y.length); i++) d |= x.charCodeAt(i) ^ y.charCodeAt(i);
+  return d === 0;
+}
+type Session = { r: 'admin' | 'staff' | 'warden' | 'principal' | 'official' | 'student'; n: string; e: number; s?: 'ALL' | 'BOYS' | 'GIRLS'; u?: string; un?: string; v?: number; b?: string; cd?: boolean };
+async function issueToken(s: Session, secret: string) {
+  const body = b64uStr(JSON.stringify(s));
+  return body + '.' + (await hmac(secret, body));
+}
+async function verifyToken(token: unknown, secret: string): Promise<Session | null> {
+  try {
+    const [body, sig] = String(token || '').split('.');
+    if (!body || !sig || !(await safeEqual(sig, await hmac(secret, body)))) return null;
+    const s = JSON.parse(fromB64uStr(body)) as Session;
+    return s.e > Date.now() && ['admin', 'staff', 'warden', 'principal', 'official', 'student'].includes(s.r) ? s : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+/* Personal accounts: PBKDF2-SHA256 password hashes (the real password is never stored). */
+const b64uToBytes = (s: string) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+async function hashPassword(pw: string, salt?: string, iters = 100000) {
+  const saltBytes = salt ? b64uToBytes(salt) : crypto.getRandomValues(new Uint8Array(16));
+  const key = await crypto.subtle.importKey('raw', enc.encode(pw), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: saltBytes, iterations: iters }, key, 256);
+  return `pbkdf2$${iters}$${b64u(saltBytes)}$${b64u(bits)}`;
+}
+async function verifyPassword(pw: string, stored: string) {
+  const [alg, it, salt] = String(stored || '').split('$');
+  if (alg !== 'pbkdf2' || !it || !salt) return false;
+  return safeEqual(await hashPassword(pw, salt, Number(it)), stored);
+}
+/* Enabled accounts and their token_version, cached 30 s per function instance (one tiny query, not one per scan).
+   A disabled / deleted / password-reset account therefore stops working within about 30 seconds. */
+let userCache: { at: number; map: Map<string, number> | null } = { at: 0, map: null };
+async function userStillValid(db: any, uid: string, version: unknown) {
+  const age = userCache.map ? Date.now() - userCache.at : Infinity;
+  if (age <= 30000 && userCache.map!.get(uid) === version) return true;   // fast path: no database call
+  /* Cache is old, empty, or does not match: re-read. A brand-new account (or one just changed) may not be cached yet.
+     Only invalid tokens reach this line repeatedly, so valid traffic never pays for it. */
+  const { data, error } = await db.from('app_users').select('id,token_version').eq('enabled', true);
+  if (error) { console.error('app_users check failed:', error.message); return userCache.map ? userCache.map.get(uid) === version : true; }
+  userCache = { at: Date.now(), map: new Map((data || []).map((x: any) => [x.id, x.token_version])) };
+  return userCache.map!.get(uid) === version;
+}
+
+/* Shown by ping: confirms which code is really deployed. */
+const BUILD = '2026-12-17-hostel-portal';
+const PUBLIC_ACTIONS = new Set(['ping', 'login', 'getPendingOutingCount', 'getPushKey', 'studentLogin', 'studentActivate']);
+const STAFF_ACTIONS = new Set([
+  'whoami', 'scan', 'manualEntry', 'getStudent', 'getContact', 'outingStatus',
+  'getSettings', 'createOuting', 'generateDailyReport', 'generateMonthlyReport',
+  'queryLogs', 'studentMaster', /* Gate Reports + Student Master pages: staff or admin */
+  'studentCache', /* compact student list so the scanner can show the student instantly */
+]);
+/* Warden login (all hostels / boys hostel / girls hostel) may use ONLY these. Admin may use everything. */
+const WARDEN_ACTIONS = new Set(['whoami', 'wardenDashboard', 'listWardenRemarks', 'saveWardenRemark', 'liftWardenRestriction', 'wardenListRequests', 'wardenDecideRequest']);
+/* Everything else (dashboard, permissions, approvals, settings save, sync) is admin only. */
+
+/* Hostel monitoring (warden, principal, other authorities) and the student portal. */
+const NOTIF_ACTIONS = ['notifCount', 'notifList', 'notifSeen', 'pushSubscribe', 'pushUnsubscribe'];
+const HOSTEL_ACTIONS = new Set(['whoami', 'hostelOverview', 'hostelRequests', 'hostelMovements', 'hostelDecide', 'hostelSetStudentPassword', ...NOTIF_ACTIONS]);
+const STUDENT_ACTIONS = new Set(['studentMe', 'studentRequests', 'studentApply', 'studentCancel', 'studentChangePassword', ...NOTIF_ACTIONS]);
+const USER_ROLES = ['staff', 'warden', 'principal', 'official', 'admin'];
+
+/* Login roles: which secret holds the password, and what the token allows. */
+const LOGIN_ROLES: Record<string, { r: 'admin' | 'staff' | 'warden'; s?: 'ALL' | 'BOYS' | 'GIRLS'; env: string }> = {
+  admin: { r: 'admin', env: 'ADMIN_PASSWORD' },
+  staff: { r: 'staff', env: 'STAFF_PASSWORD' },
+  warden: { r: 'warden', s: 'ALL', env: 'WARDEN_PASSWORD' },
+  warden_boys: { r: 'warden', s: 'BOYS', env: 'WARDEN_BOYS_PASSWORD' },
+  warden_girls: { r: 'warden', s: 'GIRLS', env: 'WARDEN_GIRLS_PASSWORD' },
+};
+const groupOf = (g: unknown) => (/^\s*[fg]/i.test(String(g || '')) ? 'GIRLS' : /^\s*[mb]/i.test(String(g || '')) ? 'BOYS' : 'OTHER');
+const inScope = (scope: string, g: unknown) => scope === 'ALL' || groupOf(g) === scope;
+const isHostel = (v: unknown) => String(v || '').toLowerCase().includes('hostel');
+
+/* ------------------------------------------------------------------ */
+/*  Small helpers                                                      */
+/* ------------------------------------------------------------------ */
+const mask = (v: unknown) => (v ? '••••••' + String(v).slice(-4) : 'Not available');
+const studentView = (s: any) => ({
+  barcode: s.barcode_id, reg: s.register_no, name: s.student_name, gender: s.gender, dept: s.department,
+  year: s.year, hostel: s.hostel_status, inst: s.institution, status: s.card_status,
+  mobileMasked: mask(s.student_mobile), parentMasked: mask(s.parent_mobile),
+});
+const countBy = <T,>(arr: T[], fn: (x: T) => string) => {
+  const m = new Map<string, T[]>();
+  arr.forEach((x) => { const k = fn(x); (m.get(k) || m.set(k, []).get(k)!).push(x); });
+  return m;
+};
+
+Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
+  if (req.method !== 'POST') return out({ ok: false, message: 'Use POST.' }, 405);
+  try {
+    const t0 = Date.now();
+    const p = await req.json();
+    const url = Deno.env.get('SUPABASE_URL');
+    const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+    if (!url || !serviceKey) return out({ ok: false, message: 'Server configuration is incomplete. Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY.' }, 500);
+    const db = createClient(url, serviceKey, { auth: { persistSession: false } });
+    const action = String(p.action || '');
+    const code = String(p.code || p.barcode || p.outing?.barcode || '').trim();
+    const tokenSecret = Deno.env.get('TOKEN_SECRET') || '';
+
+    let auditSuffix = '';
+    const audit = async (actor: string, act: string, target: string, details: Record<string, unknown> = {}) => {
+      try { await db.from('system_audit').insert({ actor_id: actor + auditSuffix, action: act, target_id: target, details }); } catch (_) { /* never block */ }
+    };
+
+    /* ---------- public actions ---------- */
+    if (action === 'ping') return out({ ok: true, backend: 'Supabase', time: nowISO(), version: BUILD });
+    if (action === 'getPendingOutingCount') {
+      const { count, error } = await db.from('outing_requests').select('request_id', { count: 'exact', head: true }).eq('status', 'PENDING');
+      if (error) throw error;
+      return out({ ok: true, pendingCount: count || 0 });
+    }
+    if (action === 'login' && p.username) {
+      if (!tokenSecret) return out({ ok: false, message: 'Server not configured: TOKEN_SECRET missing.' }, 500);
+      const uname = String(p.username).trim().toLowerCase().slice(0, 40);
+      const { data: u, error: uErr } = await db.from('app_users').select('*').eq('username', uname).maybeSingle();
+      if (uErr) return out({ ok: false, message: 'User accounts are not set up yet. Run supabase/migrations/202612030001_users.sql, or use a shared password login.' }, 500);
+      if (u?.locked_until && new Date(u.locked_until).getTime() > Date.now()) {
+        const mins = Math.ceil((new Date(u.locked_until).getTime() - Date.now()) / 60000);
+        return out({ ok: false, code: 'LOCKED', message: `Too many wrong attempts. Try again in ${mins} minute(s), or ask the admin to unlock the account.` }, 429);
+      }
+      /* Unknown user: still do one hash so response time does not reveal which usernames exist. */
+      const good = u ? await verifyPassword(String(p.password || ''), u.password_hash) : (await hashPassword('x'), false);
+      if (!u || !good) {
+        await sleep(500);
+        if (u) {
+          const n = (u.failed_count || 0) + 1;
+          await db.from('app_users').update({ failed_count: n, locked_until: n >= 5 ? new Date(Date.now() + 10 * 60000).toISOString() : null }).eq('id', u.id);
+        }
+        await audit(uname, 'LOGIN_FAILED', 'user', {});
+        return out({ ok: false, code: 'BAD_PASSWORD', message: 'Wrong username or password.' }, 401);
+      }
+      if (!u.enabled) return out({ ok: false, code: 'DISABLED', message: 'This account is disabled. Please contact the admin.' }, 403);
+      await db.from('app_users').update({ failed_count: 0, locked_until: null, last_login_at: nowISO() }).eq('id', u.id);
+      const session: Session = { r: u.role, n: u.display_name, e: Date.now() + SESSION_MS, u: u.id, un: u.username, v: u.token_version, cd: !!u.can_decide, ...(u.role === 'warden' ? { s: u.warden_scope || 'ALL' } : {}) };
+      await audit(`${u.display_name} (${u.username})`, 'LOGIN', 'user', { role: u.role });
+      return out({ ok: true, role: u.role, scope: u.role === 'warden' ? (u.warden_scope || 'ALL') : 'ALL', name: u.display_name, username: u.username, token: await issueToken(session, tokenSecret), expiresAt: session.e });
+    }
+    if (action === 'login') {
+      const cfg = LOGIN_ROLES[String(p.role)] || LOGIN_ROLES.staff;
+      const expected = Deno.env.get(cfg.env) || '';
+      if (!expected || !tokenSecret) return out({ ok: false, message: `Server not configured: set ${cfg.env} and TOKEN_SECRET in Edge Function secrets.` }, 500);
+      const name = String(p.name || '').trim().slice(0, 40) || (cfg.r === 'admin' ? 'Admin' : cfg.r === 'warden' ? 'Warden' : 'Staff');
+      if (!(await safeEqual(String(p.password || ''), expected))) {
+        await sleep(800);
+        await audit(name, 'LOGIN_FAILED', String(p.role || 'staff'), {});
+        return out({ ok: false, code: 'BAD_PASSWORD', message: 'Wrong password.' }, 401);
+      }
+      const session: Session = { r: cfg.r, n: name, e: Date.now() + SESSION_MS, ...(cfg.s ? { s: cfg.s } : {}) };
+      await audit(name, 'LOGIN', String(p.role || 'staff'), {});
+      return out({ ok: true, role: cfg.r, scope: cfg.s || 'ALL', name, token: await issueToken(session, tokenSecret), expiresAt: session.e });
+    }
+
+    /* ---------- student portal login (separate from staff logins) ---------- */
+    if (action === 'getPushKey') return out({ ok: true, publicKey: Deno.env.get('VAPID_PUBLIC_KEY') || '' });
+    if (action === 'studentActivate' || action === 'studentLogin') {
+      if (!tokenSecret) return out({ ok: false, message: 'Server not configured: TOKEN_SECRET missing.' }, 500);
+      const bad = (m: string, c = 401) => out({ ok: false, code: 'BAD_LOGIN', message: m }, c);
+      const clean = String(p.register || '').trim().replace(/[(),]/g, '').slice(0, 40);
+      const reg = clean.toUpperCase().startsWith('STU') ? clean.slice(3) : clean;
+      const { data: found } = clean ? await db.from('students').select('*').or(`barcode_id.eq.${clean},register_no.eq.${clean},register_no.eq.${reg}`).limit(1) : { data: null };
+      const s: any = found?.[0] || null;
+      const nums = (v: unknown) => String(v || '').split(/[,;/|]+/).map((x) => x.replace(/\D/g, '')).filter((x) => x.length >= 10).map((x) => x.slice(-10));
+      const sessionFor = async (acct: any) => {
+        const sess: Session = { r: 'student', n: s.student_name, e: Date.now() + 14 * 86400000, b: s.barcode_id, v: acct.token_version };
+        return out({ ok: true, role: 'student', name: s.student_name, register: s.register_no, token: await issueToken(sess, tokenSecret), expiresAt: sess.e });
+      };
+      if (action === 'studentActivate') {
+        const pw = String(p.password || '');
+        if (pw.length < 6 || pw.length > 100) return bad('Password must be at least 6 characters.', 400);
+        if (!s || !isHostel(s.hostel_status)) { await sleep(500); return bad('Register number not found, or this portal is only for hostel students.', 404); }
+        const { count: fails } = await db.from('system_audit').select('audit_id', { count: 'exact', head: true }).eq('action', 'STUDENT_ACTIVATE_FAILED').eq('target_id', s.barcode_id).gt('timestamp', new Date(Date.now() - 15 * 60000).toISOString());
+        if ((fails || 0) >= 5) return bad('Too many wrong attempts. Try again after 15 minutes, or ask your warden.', 429);
+        const { data: ex } = await db.from('student_accounts').select('barcode_id').eq('barcode_id', s.barcode_id).maybeSingle();
+        if (ex) return bad('This account is already activated. Please log in. Forgot the password? Ask your warden to reset it.', 409);
+        const m = String(p.mobile || '').replace(/\D/g, '').slice(-10);
+        if (m.length !== 10 || !nums(s.student_mobile).includes(m)) {
+          await sleep(500); await audit('student:' + s.register_no, 'STUDENT_ACTIVATE_FAILED', s.barcode_id, {});
+          return bad('That mobile number does not match the one registered with the college. Ask your warden to activate your login.');
+        }
+        const { data: acct, error } = await db.from('student_accounts').insert({ barcode_id: s.barcode_id, register_no: s.register_no, password_hash: await hashPassword(pw), last_login_at: nowISO() }).select().single();
+        if (error) return out({ ok: false, message: error.message + ' (Run supabase/migrations/202612170001_hostel_requests.sql first.)' }, 500);
+        await audit('student:' + s.register_no, 'STUDENT_ACTIVATED', s.barcode_id, {});
+        return sessionFor(acct);
+      }
+      const { data: a } = s ? await db.from('student_accounts').select('*').eq('barcode_id', s.barcode_id).maybeSingle() : { data: null };
+      if (a?.locked_until && new Date(a.locked_until).getTime() > Date.now()) return bad('Too many wrong attempts. Try again in a few minutes.', 429);
+      const good = a ? await verifyPassword(String(p.password || ''), a.password_hash) : (await hashPassword('x'), false);
+      if (!a || !good) {
+        await sleep(500);
+        if (a) { const n = (a.failed_count || 0) + 1; await db.from('student_accounts').update({ failed_count: n, locked_until: n >= 5 ? new Date(Date.now() + 10 * 60000).toISOString() : null }).eq('barcode_id', a.barcode_id); }
+        return bad(s && !a ? 'This login is not activated yet. Use "First time? Activate".' : 'Wrong register number or password.');
+      }
+      await db.from('student_accounts').update({ failed_count: 0, locked_until: null, last_login_at: nowISO() }).eq('barcode_id', a.barcode_id);
+      return sessionFor(a);
+    }
+
+    /* ---------- everything below needs a valid session ---------- */
+    if (!tokenSecret) return out({ ok: false, message: 'Server not configured: TOKEN_SECRET missing.' }, 500);
+    const session = await verifyToken(p.token || p.staffToken, tokenSecret);
+    if (!session) return out({ ok: false, code: 'AUTH', message: 'Please log in again.' }, 401);
+    if (session.u && !(await userStillValid(db, session.u, session.v))) return out({ ok: false, code: 'AUTH', message: 'Your account was changed or disabled. Please log in again.' }, 401);
+    if (session.r === 'student') {
+      const { data: acct } = await db.from('student_accounts').select('token_version').eq('barcode_id', String(session.b || '')).maybeSingle();
+      if (!acct || acct.token_version !== session.v) return out({ ok: false, code: 'AUTH', message: 'Please log in again.' }, 401);
+    }
+    if (session.un) auditSuffix = ` (${session.un})`;
+    const roleOk = session.r === 'admin' ? true
+      : session.r === 'warden' ? (WARDEN_ACTIONS.has(action) || HOSTEL_ACTIONS.has(action))
+      : session.r === 'staff' ? STAFF_ACTIONS.has(action)
+      : session.r === 'student' ? STUDENT_ACTIONS.has(action)
+      : HOSTEL_ACTIONS.has(action); /* principal, other authorities */
+    if (!roleOk) {
+      return out({ ok: false, code: 'FORBIDDEN', message: session.r === 'staff' && WARDEN_ACTIONS.has(action) ? 'Warden or Admin login required for this action.' : 'Admin login required for this action.' }, 403);
+    }
+    const actor = session.n;
+    const canDecide = session.r === 'admin' || session.r === 'warden' || session.r === 'principal' || (session.r === 'official' && !!session.cd);
+    if (action === 'whoami') return out({ ok: true, role: session.r, scope: session.s || 'ALL', name: session.n, expiresAt: session.e, canDecide });
+
+    /* ---------- shared data helpers ---------- */
+    const studentFor = async (c: string) => {
+      const clean = c.trim().replace(/[(),]/g, '');
+      const reg = clean.toUpperCase().startsWith('STU') ? clean.slice(3) : clean;
+      const { data, error } = await db.from('students').select('*').or(`barcode_id.eq.${clean},register_no.eq.${clean},register_no.eq.${reg}`).limit(1);
+      if (error) throw error;
+      return data?.[0] || null;
+    };
+    const studentsByBarcode = async (ids: string[]) => {
+      const map = new Map<string, any>();
+      const uniq = [...new Set(ids.filter(Boolean))];
+      for (let i = 0; i < uniq.length; i += 150) {
+        const { data } = await db.from('students').select('*').in('barcode_id', uniq.slice(i, i + 150));
+        (data || []).forEach((s: any) => map.set(s.barcode_id, s));
+      }
+      return map;
+    };
+    /* Supabase returns max 1000 rows per request, so page through. build() must return a fresh, ordered query. */
+    const fetchAll = async (build: () => any, max = 50000) => {
+      const size = 1000; const rows: any[] = [];
+      for (let from = 0; from < max; from += size) {
+        const { data, error } = await build().range(from, from + size - 1);
+        if (error) throw error;
+        rows.push(...(data || []));
+        if (!data || data.length < size) break;
+      }
+      return rows;
+    };
+
+    /* ---------- hostel requests: notifications, web push, gate integration ---------- */
+    let pushMod: any = null;
+    const initPush = async () => {
+      if (pushMod !== null) return pushMod || null;
+      try {
+        const pub = Deno.env.get('VAPID_PUBLIC_KEY'), priv = Deno.env.get('VAPID_PRIVATE_KEY');
+        if (!pub || !priv) { pushMod = false; return null; }
+        const m: any = (await import('npm:web-push@3.6.7')).default;
+        m.setVapidDetails(Deno.env.get('VAPID_SUBJECT') || 'mailto:admin@tec.edu', pub, priv);
+        pushMod = m; return m;
+      } catch (e) { console.error('web-push unavailable:', e); pushMod = false; return null; }
+    };
+    type Viewer = { audience: 'STAFF' | 'STUDENT'; scope?: string; barcode?: string };
+    const notifFilter = (q: any, v: Viewer) => {
+      if (v.audience === 'STUDENT') return q.eq('target_type', 'STUDENT').eq('target_barcode', v.barcode);
+      q = q.eq('target_type', 'STAFF');
+      return v.scope && v.scope !== 'ALL' ? q.eq('grp', v.scope) : q;
+    };
+    const seenAtOf = async (key: string) => {
+      const { data } = await db.from('notification_seen').select('seen_at').eq('viewer_key', key).maybeSingle();
+      return (data?.seen_at as string) || new Date(Date.now() - 3 * 86400000).toISOString();
+    };
+    const unreadCount = async (key: string, v: Viewer) => {
+      const seen = await seenAtOf(key);
+      const { count } = await notifFilter(db.from('hostel_notifications').select('id', { count: 'exact', head: true }), v).gt('created_at', seen);
+      return count || 0;
+    };
+    const pushTo = async (subs: any[], build: (s: any) => Promise<Record<string, unknown>>) => {
+      if (!subs.length) return;
+      const wp = await initPush(); if (!wp) return;
+      await Promise.all(subs.map(async (s) => {
+        try { await wp.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, JSON.stringify(await build(s)), { TTL: 86400, urgency: 'high' }); }
+        catch (e: any) {
+          if (e?.statusCode === 404 || e?.statusCode === 410) await db.from('push_subscriptions').delete().eq('endpoint', s.endpoint);
+          else console.error('push failed:', e?.statusCode || e?.message);
+        }
+      }));
+    };
+    const subViewer = (s: any): Viewer => (s.audience === 'STUDENT' ? { audience: 'STUDENT', barcode: s.barcode_id } : { audience: 'STAFF', scope: s.scope || 'ALL' });
+    /* Saves the notification, then pushes it to every subscribed phone / computer (with the unread number for the app badge). */
+    const notifyStaff = async (grp: string, kind: string, title: string, body: string, requestId: string) => {
+      await db.from('hostel_notifications').insert({ target_type: 'STAFF', grp, kind, title, body, request_id: requestId });
+      const { data: subs } = await db.from('push_subscriptions').select('*').eq('audience', 'STAFF');
+      await pushTo((subs || []).filter((s: any) => s.scope === 'ALL' || s.scope === grp), async (s) => ({ title, body, url: 'hostel.html', tag: 'req-' + requestId, count: await unreadCount(s.viewer_key, subViewer(s)) }));
+    };
+    const notifyStudent = async (barcode: string, kind: string, title: string, body: string, requestId: string) => {
+      await db.from('hostel_notifications').insert({ target_type: 'STUDENT', target_barcode: barcode, kind, title, body, request_id: requestId });
+      const { data: subs } = await db.from('push_subscriptions').select('*').eq('audience', 'STUDENT').eq('barcode_id', barcode);
+      await pushTo(subs || [], async (s) => ({ title, body, url: './', tag: 'req-' + requestId, count: await unreadCount(s.viewer_key, subViewer(s)) }));
+    };
+    const shortDT = (v: unknown) => (v ? istDate(v) + ' ' + istTime(v).slice(0, 5) : '');
+    const TYPE_LABEL: Record<string, string> = { LEAVE: 'Leave', PERMISSION: 'Permission', OUTING: 'Outing' };
+    /* Gate scan: an approved request lets a hostel student go OUT (when warden approval is switched on); IN is allowed for a student who left on a request. */
+    const hostelPermit = async (barcode: string, dir: string) => {
+      const q = db.from('hostel_requests').select('id').eq('barcode_id', barcode).limit(1);
+      const { data } = dir === 'OUT'
+        ? await q.eq('status', 'APPROVED').lte('from_at', new Date(Date.now() + 3600000).toISOString()).gte('to_at', nowISO())
+        : await q.eq('status', 'OUT');
+      return !!data?.length;
+    };
+    /* Runs after the scan response: marks the request OUT / COMPLETED so wardens see real movement. */
+    const trackHostel = async (s: any, dir: string) => {
+      const now = nowISO();
+      if (dir === 'OUT') {
+        const { data } = await db.from('hostel_requests').select('id').eq('barcode_id', s.barcode_id).eq('status', 'APPROVED').lte('from_at', new Date(Date.now() + 3600000).toISOString()).gte('to_at', now).order('from_at').limit(1);
+        if (data?.[0]) await db.from('hostel_requests').update({ status: 'OUT', actual_out_at: now, updated_at: now }).eq('id', data[0].id).eq('status', 'APPROVED');
+        return;
+      }
+      const { data } = await db.from('hostel_requests').select('*').eq('barcode_id', s.barcode_id).eq('status', 'OUT').order('actual_out_at', { ascending: false }).limit(1);
+      const r = data?.[0]; if (!r) return;
+      await db.from('hostel_requests').update({ status: 'COMPLETED', actual_in_at: now, updated_at: now }).eq('id', r.id);
+      const late = Date.now() > new Date(r.to_at).getTime() + 15 * 60000;
+      await notifyStudent(s.barcode_id, 'RETURNED', 'Return recorded', `Your return at the gate was recorded at ${shortDT(now)}.`, r.id);
+      if (late) await notifyStaff(r.grp || groupOf(s.gender), 'LATE_RETURN', `Late return: ${s.student_name}`, `${TYPE_LABEL[r.request_type]} was due back ${shortDT(r.to_at)}; returned ${shortDT(now)}.`, r.id);
+    };
+
+    /* ---------- Google Sheets mirror ---------- */
+    const postMirror = async (payload: Record<string, unknown>) => {
+      const mirrorUrl = Deno.env.get('GOOGLE_SHEETS_WEBAPP_URL'); const token = Deno.env.get('GOOGLE_SHEETS_TOKEN');
+      if (!mirrorUrl || !token) throw new Error('Sheets mirror is not configured (GOOGLE_SHEETS_WEBAPP_URL / GOOGLE_SHEETS_TOKEN).');
+      const response = await fetch(mirrorUrl, {
+        method: 'POST', redirect: 'follow', headers: { 'content-type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ ...payload, token }), signal: AbortSignal.timeout(15000),
+      });
+      const body = await response.text(); let parsed: any;
+      try { parsed = JSON.parse(body); } catch { parsed = { ok: false, error: body.slice(0, 300) }; }
+      if (!response.ok || parsed.ok === false) throw new Error(parsed.error || `Sheets HTTP ${response.status}`);
+    };
+    const markLogs = async (ids: string[], ok: boolean, err: string | null) => {
+      if (!ids.length) return;
+      await db.from('gate_logs').update({ sheets_synced: ok, sheets_sync_error: err }).in('id', ids);
+    };
+    const enqueueAndMirror = async (entityType: string, entityId: string, mirrorAction: string, payload: Record<string, unknown>) => {
+      const { data: q, error: qErr } = await db.from('sheets_sync_queue')
+        .upsert({ entity_type: entityType, entity_id: entityId, action: mirrorAction, payload, status: 'PENDING', updated_at: nowISO() }, { onConflict: 'entity_type,entity_id,action' })
+        .select().maybeSingle();
+      if (qErr) return { synced: false, error: 'Could not queue Sheets mirror: ' + qErr.message };
+      try {
+        await postMirror(payload);
+        if (q?.id) await db.from('sheets_sync_queue').update({ status: 'DONE', attempts: (q.attempts || 0) + 1, last_error: null, updated_at: nowISO() }).eq('id', q.id);
+        if (entityType === 'gate_logs') await markLogs([entityId], true, null);
+        return { synced: true };
+      } catch (e) {
+        if (q?.id) await db.from('sheets_sync_queue').update({ status: 'FAILED', attempts: (q.attempts || 0) + 1, last_error: String(e), updated_at: nowISO() }).eq('id', q.id);
+        if (entityType === 'gate_logs') await markLogs([entityId], false, String(e).slice(0, 300));
+        return { synced: false, queued: true, error: String(e) };
+      }
+    };
+
+    /* ---------- log filters (IST aware) ---------- */
+    const logFilters = (q: any, f: any) => {
+      if (DATE_RE.test(f.fromDate || '')) q = q.gte('timestamp', `${f.fromDate}T00:00:00+05:30`);
+      if (DATE_RE.test(f.toDate || '')) q = q.lt('timestamp', new Date(Date.parse(`${f.toDate}T00:00:00+05:30`) + 86400000).toISOString());
+      if (f.direction) q = q.eq('direction', f.direction);
+      if (f.department) q = q.eq('department', f.department);
+      if (f.year) q = q.eq('year', f.year);
+      if (f.gate) q = q.ilike('gate', '%' + String(f.gate).replace(/[%,()]/g, ' ') + '%');
+      if (f.activity) q = q.eq('activity', f.activity);
+      if (f.reason) q = q.ilike('reason', '%' + String(f.reason).replace(/[%,()]/g, ' ') + '%');
+      if (f.method) q = q.eq('method', f.method);
+      if (f.scannedBy) q = q.ilike('scanned_by', '%' + String(f.scannedBy).replace(/[%,()]/g, ' ') + '%');
+      if (f.student) { const t = String(f.student).replace(/[%,()]/g, ' '); q = q.or(`student_name.ilike.%${t}%,register_no.ilike.%${t}%,barcode_id.ilike.%${t}%`); }
+      return q;
+    };
+
+    /* ================= STUDENT LOOKUP ================= */
+    if (action === 'studentCache') {
+      const rows = await fetchAll(() => db.from('students').select('barcode_id,register_no,student_name,gender,department,year,hostel_status,institution,card_status').order('barcode_id'), 20000);
+      return out({ ok: true, at: nowISO(), students: rows.map((x) => [x.barcode_id, x.register_no, x.student_name, x.gender, x.department, x.year, x.hostel_status, x.institution, x.card_status]) });
+    }
+    if (action === 'getStudent') {
+      const s = await studentFor(code);
+      if (!s) return out({ ok: true, found: false, message: 'Student not found.' });
+      return out({ ok: true, found: true, student: studentView(s) });
+    }
+    if (action === 'getContact') {
+      const s = await studentFor(code);
+      if (!s) return out({ ok: false, message: 'Student not found.' });
+      await audit(actor, 'PHONE_VIEWED', s.barcode_id, { student: s.register_no });
+      return out({ ok: true, mobile: s.student_mobile || '', parentMobile: s.parent_mobile || '' });
+    }
+
+    /* ================= SCAN / MANUAL ENTRY ================= */
+    if (action === 'scan' || action === 'manualEntry') {
+      /* ROUND 1 (parallel): student lookup and warden setting do not depend on each other. */
+      const [s, settingRes] = await Promise.all([
+        studentFor(code),
+        db.from('system_settings').select('value').eq('key', 'warden').maybeSingle(),
+      ]);
+      if (!s) return out({ ok: false, found: false, message: 'Student not found.' });
+      const st = studentView(s);
+      if (String(s.card_status || 'ACTIVE').toUpperCase() !== 'ACTIVE') return out({ ok: false, student: st, message: 'Inactive card. Contact the administrator.' });
+
+      let direction = String(p.direction || '').toUpperCase();
+      let needAuto = false;
+      if (action === 'manualEntry') direction = String(p.direction || 'IN').toUpperCase();
+      else if (['IN', 'OUT'].includes(String(p.mode || '').toUpperCase())) direction = String(p.mode).toUpperCase();
+      else if (!['IN', 'OUT'].includes(direction)) needAuto = true;
+
+      const ws = settingRes.data?.value || {};
+      const wardenOn = !!ws.wardenEnabled && String(s.hostel_status || '').toLowerCase().includes('hostel');
+      const wardenApplies = (d: string) => wardenOn && (ws.wardenScope === 'BOTH' || ws.wardenScope === d);
+      const fetchOuting = (d: string) => db.from('outing_requests').select('*').eq('barcode_id', s.barcode_id).eq('request_type', d).order('created_at', { ascending: false }).limit(1);
+
+      /* ROUND 2 (parallel): ONE gate_logs query serves both the 10-second duplicate check and the
+         auto IN/OUT decision; the outing request is prefetched when the direction is already known. */
+      const [lastRes, outingRes, ruleRes] = await Promise.all([
+        db.from('gate_logs').select('id,timestamp,direction').eq('barcode_id', s.barcode_id).order('timestamp', { ascending: false }).limit(1),
+        !needAuto && wardenApplies(direction) ? fetchOuting(direction) : Promise.resolve(null),
+        /* Warden "not permitted" rules exist only for hostel students, so day scholars skip this query. */
+        isHostel(s.hostel_status)
+          ? db.from('warden_remarks').select('id,restriction,remark,valid_until,created_by').eq('barcode_id', s.barcode_id).eq('active', true).in('restriction', ['BLOCK_OUT', 'BLOCK_IN', 'BLOCK_BOTH'])
+          : Promise.resolve(null),
+      ]);
+      if (lastRes.error) throw lastRes.error;
+      const last = lastRes.data?.[0];
+      if (last && Date.now() - new Date(last.timestamp).getTime() < 10000) return out({ ok: false, duplicate: true, student: st, message: 'This student was scanned in the last 10 seconds.' });
+
+      if (needAuto) {
+        const dayStart = new Date(indiaDay() + 'T00:00:00+05:30').getTime();
+        const lastToday = last && new Date(last.timestamp).getTime() >= dayStart ? last : null;
+        direction = lastToday ? (lastToday.direction === 'IN' ? 'OUT' : 'IN') : (String(p.autoStart || 'OUT').toUpperCase() === 'IN' ? 'IN' : 'OUT');
+      }
+      if (!['IN', 'OUT'].includes(direction)) return out({ ok: false, student: st, message: 'Direction must be IN or OUT.' });
+
+      /* Warden said this student must not go OUT / come IN: refuse and record the attempt. */
+      if (ruleRes?.error) console.error('warden_remarks check failed (run the warden SQL migration):', ruleRes.error.message);
+      const rule = (ruleRes?.data || []).find((r: any) => (!r.valid_until || r.valid_until >= indiaDay()) && (r.restriction === 'BLOCK_BOTH' || r.restriction === 'BLOCK_' + direction));
+      if (rule) {
+        background((async () => {
+          await db.from('warden_blocked_attempts').insert({
+            barcode_id: s.barcode_id, register_no: s.register_no, student_name: s.student_name, gender: s.gender, department: s.department, year: s.year,
+            direction, gate: p.gate || 'Main Gate', restriction: rule.restriction, remark: rule.remark, remark_id: rule.id, scanned_by: actor || p.device || 'Scanner',
+          });
+        })());
+        return out({ ok: false, blocked: true, student: st, direction, message: `NOT PERMITTED to go ${direction} - Warden remark: ${rule.remark}` });
+      }
+
+      /* Optional hostel warden approval (only hostel students, only when enabled) */
+      if (wardenApplies(direction) && !(await hostelPermit(s.barcode_id, direction))) {
+        const requests = (outingRes ?? await fetchOuting(direction)).data;
+        let request = requests?.[0];
+        if (!request || ['REJECTED', 'RETURNED', 'CANCELLED'].includes(String(request.status))) {
+          const created = { request_id: 'OUT-' + crypto.randomUUID().slice(0, 8), barcode_id: s.barcode_id, register_no: s.register_no, student_name: s.student_name, department: s.department, reason: 'Gate scan permission request', destination: '', requested_departure: nowISO(), expected_return: null, request_type: direction, status: 'PENDING', remarks: 'Automatically created by gate scanner' };
+          const { data: newRequest, error: createError } = await db.from('outing_requests').insert(created).select().single();
+          if (createError) throw createError;
+          request = newRequest;
+          background(enqueueAndMirror('outing_requests', String(request.request_id), 'outingMirror', { action: 'outingMirror', row: request }));
+        }
+        if (request.status === 'PENDING') return out({ ok: false, pending: true, student: st, message: 'Warden permission requested. Wait for approval, then scan the ID again.' });
+        if (request.status !== 'APPROVED') return out({ ok: false, student: st, message: 'Warden permission is not approved.' });
+      }
+
+      /* ROUND 3: save the scan */
+      const row = {
+        barcode_id: s.barcode_id, register_no: s.register_no, student_name: s.student_name, gender: s.gender, department: s.department,
+        year: s.year, hostel_status: s.hostel_status, institution: s.institution, direction, gate: p.gate || 'Main Gate',
+        scanned_by: actor || p.device || 'Scanner', device_id: p.device || null, activity: p.activity || 'Gate Entry',
+        reason: p.reason || null, remarks: p.remarks || null, books_taken: Number(p.booksTaken || 0), books_returned: Number(p.booksReturned || 0),
+        method: action === 'manualEntry' ? 'MANUAL' : (p.method || 'SCAN'), activity_type: p.activityType || null,
+      };
+      const { data: log, error } = await db.from('gate_logs').insert(row).select().single();
+      if (error) return out({ ok: false, student: st, message: error.message });
+
+      /* Google Sheets mirror runs AFTER the response (queue + Apps Script + status updates).
+         If it fails, gate_logs.sheets_synced stays false and retrySheetsSync / backfillSheets pick it up. */
+      const mAction = action === 'manualEntry' ? 'manualMirror' : 'scanMirror';
+      background(enqueueAndMirror('gate_logs', String(log.id), mAction, { action: mAction, row: withIST(log) }));
+      if (isHostel(s.hostel_status)) background(trackHostel(s, direction));
+      return out({
+        ok: true, student: st, direction,
+        timestamp: new Date(log.timestamp).toLocaleString('en-IN', { timeZone: TZ }),
+        message: ' Saved.',
+        sheetsSynced: false, sheetsQueued: true, serverMs: Date.now() - t0,
+      });
+    }
+
+    /* ================= WARDEN DASHBOARD ================= */
+    const scope = session.r === 'warden' ? (session.s || 'ALL') : 'ALL';
+    const remView = (r: any) => ({ id: r.id, restriction: r.restriction, remark: r.remark, validUntil: r.valid_until, by: r.created_by, at: r.created_at });
+
+    if (action === 'wardenDashboard') {
+      const day = DATE_RE.test(String(p.date || '')) ? String(p.date) : indiaDay();
+      const today = indiaDay();
+      /* Hostel students only (Hostel in hostel_status), limited to the warden's hostel. */
+      const studs = (await fetchAll(() => db.from('students').select('barcode_id,register_no,student_name,gender,department,year,hostel_status,institution,card_status').ilike('hostel_status', '%hostel%').order('student_name').order('barcode_id')))
+        .filter((x) => inScope(scope, x.gender));
+      const ids = new Set(studs.map((x) => x.barcode_id));
+      const [logsAll, remRes, blkRes, pendRes] = await Promise.all([
+        fetchAll(() => db.from('gate_logs').select('id,timestamp,barcode_id,register_no,student_name,gender,department,year,direction,gate,scanned_by,method,reason,remarks').eq('scan_day', day).ilike('hostel_status', '%hostel%').order('timestamp', { ascending: false }).order('id'), 20000),
+        db.from('warden_remarks').select('*').eq('active', true).order('created_at', { ascending: false }).limit(3000),
+        db.from('warden_blocked_attempts').select('*').eq('scan_day', day).order('timestamp', { ascending: false }).limit(1000),
+        db.from('outing_requests').select('barcode_id').eq('status', 'PENDING').limit(3000),
+      ]);
+      const logs = logsAll.filter((x) => ids.has(x.barcode_id));
+      const latest = new Map<string, any>();
+      logs.forEach((x) => { if (!latest.has(x.barcode_id)) latest.set(x.barcode_id, x); });
+      const remBy = new Map<string, any[]>();
+      (remRes.error ? [] : remRes.data || []).filter((r: any) => ids.has(r.barcode_id) && (!r.valid_until || r.valid_until >= today))
+        .forEach((r: any) => (remBy.get(r.barcode_id) || remBy.set(r.barcode_id, []).get(r.barcode_id)!).push(r));
+      const students = studs.map((x) => {
+        const l = latest.get(x.barcode_id); const rems = remBy.get(x.barcode_id) || []; const block = rems.find((r) => r.restriction !== 'NOTE');
+        return {
+          barcode: x.barcode_id, reg: x.register_no, name: x.student_name, group: groupOf(x.gender), dept: x.department, year: x.year, cardStatus: x.card_status,
+          status: l ? l.direction : 'NOT_SCANNED', lastTime: l ? istTime(l.timestamp) : '', gate: l?.gate || '',
+          block: block ? remView(block) : null, remarks: rems.map(remView),
+        };
+      });
+      const count = (g: string) => {
+        const a = students.filter((x) => g === 'ALL' || x.group === g);
+        return { total: a.length, in: a.filter((x) => x.status === 'IN').length, out: a.filter((x) => x.status === 'OUT').length, notScanned: a.filter((x) => x.status === 'NOT_SCANNED').length, restricted: a.filter((x) => x.block).length };
+      };
+      const groupById = new Map<string, string>(studs.map((x: any) => [x.barcode_id, groupOf(x.gender)] as [string, string]));
+      const pendRows = (pendRes.error ? [] : pendRes.data || []).filter((x: any) => groupById.has(x.barcode_id));
+      const pendBy = (g: string) => pendRows.filter((x: any) => g === 'ALL' || groupById.get(x.barcode_id) === g).length;
+      const blocked = (blkRes.error ? [] : blkRes.data || []).filter((x: any) => ids.has(x.barcode_id))
+        .map((x: any) => ({ id: x.id, date: istDate(x.timestamp), time: istTime(x.timestamp), reg: x.register_no, name: x.student_name, group: groupOf(x.gender), dept: x.department, year: x.year, direction: x.direction, gate: x.gate, restriction: x.restriction, remark: x.remark, by: x.scanned_by }));
+      return out({
+        ok: true, day, today, scope,
+        warning: remRes.error ? 'Warden tables are missing. Run supabase/migrations/202612020001_warden.sql in the Supabase SQL Editor.' : '',
+        summary: { ALL: count('ALL'), BOYS: count('BOYS'), GIRLS: count('GIRLS'), blockedAttempts: blocked.length },
+        pending: { ALL: pendBy('ALL'), BOYS: pendBy('BOYS'), GIRLS: pendBy('GIRLS') },
+        students, blocked,
+        events: logs.slice(0, 3000).map((x) => ({ id: x.id, date: istDate(x.timestamp), time: istTime(x.timestamp), reg: x.register_no, name: x.student_name, group: groupOf(x.gender), dept: x.department, year: x.year, direction: x.direction, gate: x.gate, by: x.scanned_by, method: x.method, reason: x.reason || '' })),
+      });
+    }
+    if (action === 'listWardenRemarks') {
+      let q = db.from('warden_remarks').select('*').order('created_at', { ascending: false }).limit(500);
+      if (p.barcode) q = q.eq('barcode_id', String(p.barcode));
+      const { data, error } = await q;
+      if (error) return out({ ok: false, message: error.message });
+      const today = indiaDay();
+      return out({
+        ok: true,
+        remarks: (data || []).filter((r: any) => inScope(scope, r.gender)).map((r: any) => ({
+          id: r.id, createdAt: r.created_at, barcode: r.barcode_id, reg: r.register_no, name: r.student_name, group: groupOf(r.gender),
+          restriction: r.restriction, remark: r.remark, validUntil: r.valid_until, active: r.active && (!r.valid_until || r.valid_until >= today),
+          by: r.created_by, liftedBy: r.lifted_by, liftedAt: r.lifted_at,
+        })),
+      });
+    }
+    if (action === 'saveWardenRemark') {
+      const restriction = String(p.restriction || 'NOTE');
+      if (!['NOTE', 'BLOCK_OUT', 'BLOCK_IN', 'BLOCK_BOTH'].includes(restriction)) return out({ ok: false, message: 'Invalid remark type.' });
+      const remark = String(p.remark || '').trim().slice(0, 300);
+      if (!remark) return out({ ok: false, message: 'Please write the warden remark.' });
+      const validUntil = DATE_RE.test(String(p.validUntil || '')) ? String(p.validUntil) : null;
+      if (validUntil && validUntil < indiaDay()) return out({ ok: false, message: 'Valid-until date is in the past.' });
+      const s = await studentFor(String(p.barcode || ''));
+      if (!s) return out({ ok: false, message: 'Student not found.' });
+      if (!isHostel(s.hostel_status)) return out({ ok: false, message: 'Warden remarks are only for hostel students.' });
+      if (!inScope(scope, s.gender)) return out({ ok: false, message: 'This student is not in your hostel.' }, 403);
+      /* A new "not permitted" rule replaces the old one for that student. */
+      if (restriction !== 'NOTE') {
+        await db.from('warden_remarks').update({ active: false, lifted_by: actor + ' (replaced)', lifted_at: nowISO() }).eq('barcode_id', s.barcode_id).eq('active', true).neq('restriction', 'NOTE');
+      }
+      const { data, error } = await db.from('warden_remarks').insert({ barcode_id: s.barcode_id, register_no: s.register_no, student_name: s.student_name, gender: s.gender, restriction, remark, valid_until: validUntil, created_by: actor }).select().single();
+      if (error) return out({ ok: false, message: error.message + ' (Run supabase/migrations/202612020001_warden.sql first.)' });
+      await audit(actor, 'WARDEN_' + restriction, s.barcode_id, { remark, validUntil });
+      return out({ ok: true, remark: remView(data) });
+    }
+    if (action === 'liftWardenRestriction') {
+      const { data: row, error: e1 } = await db.from('warden_remarks').select('*').eq('id', String(p.id || '')).maybeSingle();
+      if (e1) return out({ ok: false, message: e1.message });
+      if (!row) return out({ ok: false, message: 'Remark not found.' });
+      if (!inScope(scope, row.gender)) return out({ ok: false, message: 'This student is not in your hostel.' }, 403);
+      const { error } = await db.from('warden_remarks').update({ active: false, lifted_by: actor, lifted_at: nowISO() }).eq('id', row.id);
+      if (error) return out({ ok: false, message: error.message });
+      await audit(actor, 'WARDEN_LIFTED', row.barcode_id, { was: row.restriction });
+      return out({ ok: true });
+    }
+
+    /* ================= WARDEN: PERMISSION REQUESTS ================= */
+    const hostelStudents = async () => (await fetchAll(() => db.from('students').select('barcode_id,register_no,student_name,gender,department,year,hostel_status').ilike('hostel_status', '%hostel%').order('student_name').order('barcode_id'))).filter((x) => inScope(scope, x.gender));
+
+    if (action === 'wardenListRequests') {
+      const want = String(p.status || '');
+      const [reqRes, studs, setRes] = await Promise.all([
+        db.from('outing_requests').select('*').order('created_at', { ascending: false }).limit(2000),
+        hostelStudents(),
+        db.from('system_settings').select('value').eq('key', 'warden').maybeSingle(),
+      ]);
+      if (reqRes.error) return out({ ok: false, message: reqRes.error.message });
+      const by = new Map<string, any>(studs.map((x: any) => [x.barcode_id, x] as [string, any]));
+      const rows = (reqRes.data || []).filter((x: any) => by.has(x.barcode_id) && (!want || x.status === want)).slice(0, 600);
+      return out({
+        ok: true, wardenEnabled: !!setRes.data?.value?.wardenEnabled, wardenScope: setRes.data?.value?.wardenScope || 'OUT',
+        requests: rows.map((x: any) => {
+          const s = by.get(x.barcode_id);
+          return {
+            id: x.request_id, type: x.request_type, status: x.status, reg: x.register_no, name: x.student_name, group: groupOf(s.gender), dept: s.department, year: s.year,
+            reason: x.reason || '', destination: x.destination || '', createdAt: x.created_at, requestedDeparture: x.requested_departure, expectedReturn: x.expected_return,
+            decidedBy: x.approved_by || '', decisionAt: x.decision_at, actualReturn: x.actual_return, remarks: x.remarks || '',
+          };
+        }),
+      });
+    }
+    if (action === 'wardenDecideRequest') {
+      const status = String(p.status || '');
+      if (!['APPROVED', 'REJECTED', 'RETURNED', 'CANCELLED'].includes(status)) return out({ ok: false, message: 'Status must be APPROVED, REJECTED, RETURNED or CANCELLED.' });
+      const { data: row, error: e1 } = await db.from('outing_requests').select('*').eq('request_id', String(p.requestId || '')).maybeSingle();
+      if (e1) return out({ ok: false, message: e1.message });
+      if (!row) return out({ ok: false, message: 'Request not found.' });
+      const s = await studentFor(String(row.barcode_id || ''));
+      if (!s || !isHostel(s.hostel_status)) return out({ ok: false, message: 'This request is not for a hostel student.' }, 403);
+      if (!inScope(scope, s.gender)) return out({ ok: false, message: 'This student is not in your hostel.' }, 403);
+      const allowedNext: Record<string, string[]> = { PENDING: ['APPROVED', 'REJECTED', 'CANCELLED'], APPROVED: ['RETURNED', 'CANCELLED'] };
+      if (!(allowedNext[row.status] || []).includes(status)) return out({ ok: false, message: `This request is already ${row.status}; it cannot be set to ${status}.` });
+      const patch: any = { status, approved_by: actor, decision_at: nowISO(), remarks: String(p.remarks || row.remarks || '').slice(0, 300) };
+      if (status === 'RETURNED') patch.actual_return = nowISO();
+      if (status === 'APPROVED') patch.actual_departure = nowISO();
+      const { data, error } = await db.from('outing_requests').update(patch).eq('request_id', row.request_id).select().single();
+      if (error) return out({ ok: false, message: error.message });
+      await audit(actor, 'WARDEN_REQUEST_' + status, String(row.request_id), { student: s.register_no });
+      background(enqueueAndMirror('outing_requests', String(data.request_id), 'outingUpdateMirror', { action: 'outingUpdateMirror', row: data }));
+      return out({ ok: true, status });
+    }
+
+    /* ================= HOSTEL REQUESTS: student portal + monitoring by warden / principal / others ================= */
+    const viewerKey = session.r === 'student' ? 's:' + session.b : session.u ? 'u:' + session.u : `r:${session.r}:${session.s || 'ALL'}`;
+    const viewer: Viewer = session.r === 'student' ? { audience: 'STUDENT', barcode: session.b } : { audience: 'STAFF', scope };
+    const effGroup = () => (scope !== 'ALL' ? scope : ['BOYS', 'GIRLS'].includes(String(p.group)) ? String(p.group) : 'ALL');
+    const reqView = (x: any) => ({
+      id: x.id, type: x.request_type, category: x.category || '', status: x.status, overdue: x.status === 'OUT' && new Date(x.to_at).getTime() < Date.now(),
+      reg: x.register_no, name: x.student_name, grp: x.grp, dept: x.department, year: x.year, reason: x.reason || '', destination: x.destination || '',
+      from: x.from_at, to: x.to_at, parentInformed: !!x.parent_informed, createdAt: x.created_at, decidedBy: x.decided_by || '', decidedRole: x.decided_role || '',
+      decisionAt: x.decision_at, remarks: x.decision_remarks || '', actualOut: x.actual_out_at, actualIn: x.actual_in_at,
+    });
+    const pendingCount = async () => {
+      let q = db.from('hostel_requests').select('id', { count: 'exact', head: true }).eq('status', 'PENDING');
+      if (scope !== 'ALL') q = q.eq('grp', scope);
+      return (await q).count || 0;
+    };
+
+    /* ----- notifications (student and staff) ----- */
+    if (action === 'notifCount') return out({ ok: true, unread: await unreadCount(viewerKey, viewer), pending: session.r === 'student' ? 0 : await pendingCount() });
+    if (action === 'notifList') {
+      const seen = await seenAtOf(viewerKey);
+      const { data, error } = await notifFilter(db.from('hostel_notifications').select('id,created_at,kind,title,body,request_id'), viewer).order('created_at', { ascending: false }).limit(40);
+      if (error) return out({ ok: false, message: error.message + ' (Run supabase/migrations/202612170001_hostel_requests.sql first.)' });
+      const items = (data || []).map((x: any) => ({ ...x, unread: new Date(x.created_at) > new Date(seen) }));
+      return out({ ok: true, items, unread: items.filter((x: any) => x.unread).length });
+    }
+    if (action === 'notifSeen') {
+      await db.from('notification_seen').upsert({ viewer_key: viewerKey, seen_at: nowISO() }, { onConflict: 'viewer_key' });
+      return out({ ok: true });
+    }
+    if (action === 'pushSubscribe') {
+      const sub = p.subscription || {};
+      if (!/^https:\/\//.test(String(sub.endpoint || '')) || !sub.keys?.p256dh || !sub.keys?.auth) return out({ ok: false, message: 'Invalid push subscription.' }, 400);
+      const { error } = await db.from('push_subscriptions').upsert({
+        endpoint: String(sub.endpoint), p256dh: String(sub.keys.p256dh), auth: String(sub.keys.auth), viewer_key: viewerKey,
+        audience: viewer.audience, role: session.r, scope: viewer.audience === 'STAFF' ? scope : 'ALL', barcode_id: viewer.audience === 'STUDENT' ? session.b : null,
+      }, { onConflict: 'endpoint' });
+      return out(error ? { ok: false, message: error.message } : { ok: true });
+    }
+    if (action === 'pushUnsubscribe') {
+      await db.from('push_subscriptions').delete().eq('endpoint', String(p.endpoint || '')).eq('viewer_key', viewerKey);
+      return out({ ok: true });
+    }
+
+    /* ----- student portal ----- */
+    if (session.r === 'student') {
+      const s = await studentFor(String(session.b));
+      if (!s) return out({ ok: false, code: 'AUTH', message: 'Student record not found.' }, 401);
+      if (action === 'studentMe') {
+        const { data } = await db.from('hostel_requests').select('*').eq('barcode_id', s.barcode_id).in('status', ['PENDING', 'APPROVED', 'OUT']).order('from_at').limit(20);
+        return out({ ok: true, student: { name: s.student_name, reg: s.register_no, dept: s.department, year: s.year, hostel: s.hostel_status, group: groupOf(s.gender) }, active: (data || []).map(reqView), unread: await unreadCount(viewerKey, viewer) });
+      }
+      if (action === 'studentRequests') {
+        const { data, error } = await db.from('hostel_requests').select('*').eq('barcode_id', s.barcode_id).order('created_at', { ascending: false }).limit(100);
+        return out(error ? { ok: false, message: error.message } : { ok: true, requests: (data || []).map(reqView) });
+      }
+      if (action === 'studentApply') {
+        const type = String(p.type || '').toUpperCase();
+        if (!['LEAVE', 'PERMISSION', 'OUTING'].includes(type)) return out({ ok: false, message: 'Choose Leave, Permission or Outing.' });
+        if (!isHostel(s.hostel_status)) return out({ ok: false, message: 'This portal is only for hostel students.' }, 403);
+        const reason = String(p.reason || '').trim().slice(0, 300), destination = String(p.destination || '').trim().slice(0, 120), category = String(p.category || '').trim().slice(0, 40);
+        const from = Date.parse(String(p.from || '')), to = Date.parse(String(p.to || ''));
+        if (reason.length < 5) return out({ ok: false, message: 'Please write the reason (at least 5 characters).' });
+        if (type !== 'PERMISSION' && !destination) return out({ ok: false, message: 'Please enter the destination.' });
+        if (!from || !to) return out({ ok: false, message: 'Please choose the from and to date/time.' });
+        if (from < Date.now() - 15 * 60000) return out({ ok: false, message: 'The start time is already over. Choose a time from now onwards.' });
+        if (to <= from) return out({ ok: false, message: 'The return time must be after the start time.' });
+        if (from > Date.now() + 90 * 86400000) return out({ ok: false, message: 'You can apply only up to 90 days ahead.' });
+        const hours = (to - from) / 3600000;
+        if (type === 'OUTING' && (istDate(new Date(from)) !== istDate(new Date(to)))) return out({ ok: false, message: 'An outing must start and end on the same day. Use Leave for more than one day.' });
+        if (type === 'PERMISSION' && hours > 24) return out({ ok: false, message: 'Permission can be for 24 hours at most. Use Leave for longer.' });
+        if (type === 'LEAVE' && hours > 30 * 24) return out({ ok: false, message: 'Leave can be for 30 days at most.' });
+        const { data: open } = await db.from('hostel_requests').select('id,status,from_at,to_at').eq('barcode_id', s.barcode_id).in('status', ['PENDING', 'APPROVED', 'OUT']);
+        if ((open || []).filter((x: any) => x.status === 'PENDING').length >= 5) return out({ ok: false, message: 'You already have 5 requests waiting. Wait for a decision or cancel one.' });
+        if ((open || []).some((x: any) => Date.parse(x.from_at) < to && Date.parse(x.to_at) > from)) return out({ ok: false, message: 'You already have a request for this time. Cancel it first if you want to change it.' });
+        const row = {
+          id: 'HR-' + crypto.randomUUID().slice(0, 8).toUpperCase(), barcode_id: s.barcode_id, register_no: s.register_no, student_name: s.student_name, gender: s.gender, grp: groupOf(s.gender),
+          department: s.department, year: s.year, request_type: type, category, reason, destination, from_at: new Date(from).toISOString(), to_at: new Date(to).toISOString(), parent_informed: !!p.parentInformed,
+        };
+        const { data, error } = await db.from('hostel_requests').insert(row).select().single();
+        if (error) return out({ ok: false, message: error.message + ' (Run supabase/migrations/202612170001_hostel_requests.sql first.)' });
+        await audit('student:' + s.register_no, 'HOSTEL_REQUEST_CREATED', row.id, { type });
+        background(notifyStaff(row.grp, 'NEW_REQUEST', `New ${TYPE_LABEL[type]} request`, `${s.student_name} (${s.register_no}) · ${shortDT(row.from_at)} to ${shortDT(row.to_at)}`, row.id));
+        return out({ ok: true, request: reqView(data) });
+      }
+      if (action === 'studentCancel') {
+        const { data: r } = await db.from('hostel_requests').select('*').eq('id', String(p.requestId || '')).eq('barcode_id', s.barcode_id).maybeSingle();
+        if (!r) return out({ ok: false, message: 'Request not found.' });
+        if (!['PENDING', 'APPROVED'].includes(r.status)) return out({ ok: false, message: `This request is already ${r.status}, so it cannot be cancelled.` });
+        await db.from('hostel_requests').update({ status: 'CANCELLED', updated_at: nowISO(), decided_by: 'Student', decided_role: 'student', decision_at: nowISO() }).eq('id', r.id);
+        await audit('student:' + s.register_no, 'HOSTEL_REQUEST_CANCELLED', r.id, {});
+        if (r.status === 'APPROVED') background(notifyStaff(r.grp, 'CANCELLED', 'Request cancelled by student', `${s.student_name} cancelled an approved ${TYPE_LABEL[r.request_type]} request.`, r.id));
+        return out({ ok: true });
+      }
+      if (action === 'studentChangePassword') {
+        const { data: a } = await db.from('student_accounts').select('*').eq('barcode_id', s.barcode_id).maybeSingle();
+        const np = String(p.newPassword || '');
+        if (!a || !(await verifyPassword(String(p.oldPassword || ''), a.password_hash))) return out({ ok: false, message: 'Current password is wrong.' }, 400);
+        if (np.length < 6 || np.length > 100) return out({ ok: false, message: 'New password must be at least 6 characters.' }, 400);
+        const v = (a.token_version || 1) + 1;
+        await db.from('student_accounts').update({ password_hash: await hashPassword(np), token_version: v }).eq('barcode_id', s.barcode_id);
+        const sess: Session = { r: 'student', n: s.student_name, e: Date.now() + 14 * 86400000, b: s.barcode_id, v };
+        return out({ ok: true, token: await issueToken(sess, tokenSecret), expiresAt: sess.e });
+      }
+    }
+
+    /* ----- monitoring: warden, principal, other authorities, admin ----- */
+    if (action === 'hostelOverview') {
+      const g = effGroup();
+      const studs = (await hostelStudents()).filter((x: any) => g === 'ALL' || groupOf(x.gender) === g);
+      let q = db.from('hostel_requests').select('status,request_type,to_at').in('status', ['PENDING', 'APPROVED', 'OUT']).limit(5000);
+      if (g !== 'ALL') q = q.eq('grp', g);
+      const { data, error } = await q; if (error) return out({ ok: false, message: error.message + ' (Run supabase/migrations/202612170001_hostel_requests.sql first.)' });
+      const rows = data || [], now = Date.now();
+      return out({
+        ok: true, canDecide, hostelStudents: studs.length,
+        pending: rows.filter((x: any) => x.status === 'PENDING').length,
+        approved: rows.filter((x: any) => x.status === 'APPROVED' && new Date(x.to_at).getTime() >= now).length,
+        out: rows.filter((x: any) => x.status === 'OUT').length,
+        onLeave: rows.filter((x: any) => x.status === 'OUT' && x.request_type === 'LEAVE').length,
+        overdue: rows.filter((x: any) => x.status === 'OUT' && new Date(x.to_at).getTime() < now).length,
+      });
+    }
+    if (action === 'hostelRequests') {
+      const g = effGroup(), st = String(p.status || ''), ty = String(p.type || '').toUpperCase();
+      let q = db.from('hostel_requests').select('*').order('created_at', { ascending: false }).limit(1000);
+      if (g !== 'ALL') q = q.eq('grp', g);
+      if (['LEAVE', 'PERMISSION', 'OUTING'].includes(ty)) q = q.eq('request_type', ty);
+      if (st === 'OVERDUE') q = q.eq('status', 'OUT').lt('to_at', nowISO());
+      else if (st) q = q.eq('status', st);
+      if (DATE_RE.test(String(p.fromDate || ''))) q = q.gte('to_at', `${p.fromDate}T00:00:00+05:30`);
+      if (DATE_RE.test(String(p.toDate || ''))) q = q.lt('from_at', new Date(Date.parse(`${p.toDate}T00:00:00+05:30`) + 86400000).toISOString());
+      const term = String(p.q || '').replace(/[%,()*]/g, ' ').trim();
+      if (term) q = q.or(`student_name.ilike.%${term}%,register_no.ilike.%${term}%`);
+      const { data, error } = await q;
+      return out(error ? { ok: false, message: error.message + ' (Run supabase/migrations/202612170001_hostel_requests.sql first.)' } : { ok: true, canDecide, requests: (data || []).map(reqView) });
+    }
+    if (action === 'hostelMovements') {
+      const day = DATE_RE.test(String(p.date || '')) ? String(p.date) : indiaDay(), g = effGroup();
+      const logs = (await fetchAll(() => db.from('gate_logs').select('id,timestamp,barcode_id,register_no,student_name,gender,department,year,direction,gate,scanned_by,method').eq('scan_day', day).ilike('hostel_status', '%hostel%').order('timestamp', { ascending: false }).order('id'), 20000))
+        .filter((x: any) => g === 'ALL' || groupOf(x.gender) === g);
+      const outNow = new Map<string, any>();
+      if (day === indiaDay()) {
+        let q = db.from('hostel_requests').select('*').eq('status', 'OUT'); if (g !== 'ALL') q = q.eq('grp', g);
+        ((await q).data || []).forEach((r: any) => outNow.set(r.barcode_id, { reg: r.register_no, name: r.student_name, grp: r.grp, dept: r.department, year: r.year, since: r.actual_out_at, type: r.request_type, to: r.to_at, overdue: new Date(r.to_at).getTime() < Date.now(), reason: r.reason, destination: r.destination, id: r.id }));
+        const seen = new Set<string>();
+        logs.forEach((x: any) => { if (seen.has(x.barcode_id)) return; seen.add(x.barcode_id); if (x.direction === 'OUT' && !outNow.has(x.barcode_id)) outNow.set(x.barcode_id, { reg: x.register_no, name: x.student_name, grp: groupOf(x.gender), dept: x.department, year: x.year, since: x.timestamp, type: '', to: null, overdue: false, reason: '', destination: '' }); });
+      }
+      return out({ ok: true, day, outNow: [...outNow.values()], events: logs.map((x: any) => ({ time: istTime(x.timestamp), reg: x.register_no, name: x.student_name, grp: groupOf(x.gender), dept: x.department, year: x.year, direction: x.direction, gate: x.gate, by: x.scanned_by })) });
+    }
+    if (action === 'hostelDecide') {
+      if (!canDecide) return out({ ok: false, message: 'Your login can view requests but cannot approve or reject them.' }, 403);
+      const status = String(p.status || ''), remarks = String(p.remarks || '').trim().slice(0, 300);
+      if (!['APPROVED', 'REJECTED', 'CANCELLED', 'COMPLETED'].includes(status)) return out({ ok: false, message: 'Invalid decision.' });
+      const { data: r } = await db.from('hostel_requests').select('*').eq('id', String(p.requestId || '')).maybeSingle();
+      if (!r) return out({ ok: false, message: 'Request not found.' });
+      if (!inScope(scope, r.grp)) return out({ ok: false, message: 'This student is not in your hostel.' }, 403);
+      const next: Record<string, string[]> = { PENDING: ['APPROVED', 'REJECTED', 'CANCELLED'], APPROVED: ['CANCELLED'], OUT: ['COMPLETED'] };
+      if (!(next[r.status] || []).includes(status)) return out({ ok: false, message: `This request is already ${r.status}; it cannot be set to ${status}.` });
+      if (status === 'REJECTED' && remarks.length < 3) return out({ ok: false, message: 'Please write a short reason for rejecting.' });
+      const patch: any = { status, decided_by: actor, decided_role: session.r, decision_at: nowISO(), decision_remarks: remarks || r.decision_remarks || null, updated_at: nowISO() };
+      if (status === 'COMPLETED') patch.actual_in_at = nowISO();
+      const { error } = await db.from('hostel_requests').update(patch).eq('id', r.id);
+      if (error) return out({ ok: false, message: error.message });
+      await audit(actor, 'HOSTEL_REQUEST_' + status, r.id, { student: r.register_no, type: r.request_type });
+      const T = TYPE_LABEL[r.request_type], when = `${shortDT(r.from_at)} to ${shortDT(r.to_at)}`;
+      const msg: Record<string, [string, string]> = {
+        APPROVED: [`✅ ${T} approved`, `${when}. Approved by ${actor}.${remarks ? ' Note: ' + remarks : ''}`],
+        REJECTED: [`❌ ${T} rejected`, `${when}. Reason: ${remarks}`],
+        CANCELLED: [`${T} cancelled`, `${when}. Cancelled by ${actor}.${remarks ? ' Note: ' + remarks : ''}`],
+        COMPLETED: [`${T} closed`, `Marked as returned by ${actor}.`],
+      };
+      background(notifyStudent(r.barcode_id, status, msg[status][0], msg[status][1], r.id));
+      return out({ ok: true, status });
+    }
+    if (action === 'hostelSetStudentPassword') {
+      if (!['admin', 'warden'].includes(session.r)) return out({ ok: false, message: 'Only the warden or admin can set a student login.' }, 403);
+      const s = await studentFor(String(p.register || '')); const pw = String(p.password || '');
+      if (!s || !isHostel(s.hostel_status)) return out({ ok: false, message: 'Hostel student not found.' });
+      if (!inScope(scope, s.gender)) return out({ ok: false, message: 'This student is not in your hostel.' }, 403);
+      if (pw.length < 6 || pw.length > 100) return out({ ok: false, message: 'Password must be at least 6 characters.' });
+      const { data: a } = await db.from('student_accounts').select('token_version').eq('barcode_id', s.barcode_id).maybeSingle();
+      const { error } = await db.from('student_accounts').upsert({ barcode_id: s.barcode_id, register_no: s.register_no, password_hash: await hashPassword(pw), token_version: (a?.token_version || 0) + 1, failed_count: 0, locked_until: null }, { onConflict: 'barcode_id' });
+      if (error) return out({ ok: false, message: error.message });
+      await audit(actor, 'STUDENT_LOGIN_SET', s.barcode_id, { student: s.register_no });
+      return out({ ok: true, name: s.student_name });
+    }
+
+    /* ================= USER ACCOUNTS + ACTIVITY LOG (admin only) ================= */
+    const USER_RE = /^[a-z0-9._-]{3,30}$/;
+    const userView = (x: any) => ({
+      id: x.id, username: x.username, canDecide: !!x.can_decide, displayName: x.display_name, role: x.role, scope: x.warden_scope || '', enabled: x.enabled,
+      createdAt: x.created_at, createdBy: x.created_by || '', lastLoginAt: x.last_login_at,
+      locked: !!(x.locked_until && new Date(x.locked_until).getTime() > Date.now()),
+    });
+    const pwProblem = (pw: string) => (pw.length < 8 ? 'Password must be at least 8 characters.' : pw.length > 100 ? 'Password is too long.' : '');
+    const tableHint = ' (Run supabase/migrations/202612030001_users.sql in the Supabase SQL Editor first.)';
+
+    if (action === 'listUsers') {
+      const { data, error } = await db.from('app_users').select('*').order('username');
+      if (error) return out({ ok: false, message: error.message + tableHint });
+      return out({ ok: true, users: (data || []).map(userView), me: session.u || '' });
+    }
+    if (action === 'createUser') {
+      const username = String(p.username || '').trim().toLowerCase();
+      const displayName = String(p.displayName || '').trim().slice(0, 60);
+      const role = String(p.role || '');
+      const password = String(p.password || '');
+      if (!USER_RE.test(username)) return out({ ok: false, message: 'Username must be 3 to 30 characters: small letters, numbers, dot, dash or underscore.' });
+      if (!displayName) return out({ ok: false, message: 'Please enter the full name.' });
+      if (!USER_ROLES.includes(role)) return out({ ok: false, message: 'Choose a valid role.' });
+      const wScope = role === 'warden' ? String(p.scope || 'ALL') : null;
+      if (role === 'warden' && !['ALL', 'BOYS', 'GIRLS'].includes(wScope!)) return out({ ok: false, message: 'Choose the hostel for the warden.' });
+      const pwErr = pwProblem(password); if (pwErr) return out({ ok: false, message: pwErr });
+      const { data, error } = await db.from('app_users').insert({ username, display_name: displayName, role, warden_scope: wScope, password_hash: await hashPassword(password), can_decide: role === 'official' ? !!p.canDecide : false, created_by: actor }).select().single();
+      if (error) return out({ ok: false, message: /duplicate|unique/i.test(error.message) ? 'This username already exists.' : error.message + tableHint });
+      userCache = { at: 0, map: null };
+      await audit(actor, 'USER_CREATED', username, { role, scope: wScope });
+      return out({ ok: true, user: userView(data) });
+    }
+    if (action === 'updateUser') {
+      const { data: u, error: e1 } = await db.from('app_users').select('*').eq('id', String(p.id || '')).maybeSingle();
+      if (e1) return out({ ok: false, message: e1.message });
+      if (!u) return out({ ok: false, message: 'User not found.' });
+      const patch: any = { updated_at: nowISO() }; const changes: string[] = []; let bump = false;
+      if (p.displayName !== undefined) { const dn = String(p.displayName).trim().slice(0, 60); if (!dn) return out({ ok: false, message: 'Full name cannot be empty.' }); if (dn !== u.display_name) { patch.display_name = dn; changes.push('name'); } }
+      const newRole = p.role !== undefined ? String(p.role) : u.role;
+      if (!USER_ROLES.includes(newRole)) return out({ ok: false, message: 'Choose a valid role.' });
+      const newScope = newRole === 'warden' ? String(p.scope !== undefined ? p.scope : (u.warden_scope || 'ALL')) : null;
+      if (newRole === 'warden' && !['ALL', 'BOYS', 'GIRLS'].includes(newScope!)) return out({ ok: false, message: 'Choose the hostel for the warden.' });
+      if (newRole !== u.role || newScope !== (u.warden_scope || null)) { patch.role = newRole; patch.warden_scope = newScope; changes.push('role'); bump = true; }
+      if (p.enabled !== undefined && !!p.enabled !== u.enabled) { patch.enabled = !!p.enabled; changes.push(p.enabled ? 'enabled' : 'disabled'); bump = true; }
+      if (newRole === 'official' && p.canDecide !== undefined && !!p.canDecide !== !!u.can_decide) { patch.can_decide = !!p.canDecide; changes.push('approval right'); bump = true; }
+      if (u.id === session.u && ((patch.enabled === false) || (patch.role && patch.role !== 'admin'))) return out({ ok: false, message: 'You cannot disable or demote your own account.' });
+      if (p.password) { const pw = String(p.password); const pwErr = pwProblem(pw); if (pwErr) return out({ ok: false, message: pwErr }); patch.password_hash = await hashPassword(pw); patch.failed_count = 0; patch.locked_until = null; changes.push('password reset'); bump = true; }
+      if (p.unlock) { patch.failed_count = 0; patch.locked_until = null; changes.push('unlocked'); }
+      if (bump) patch.token_version = (u.token_version || 1) + 1;
+      if (!changes.length) return out({ ok: true, user: userView(u), message: 'No changes.' });
+      const { data, error } = await db.from('app_users').update(patch).eq('id', u.id).select().single();
+      if (error) return out({ ok: false, message: error.message });
+      userCache = { at: 0, map: null };
+      await audit(actor, 'USER_UPDATED', u.username, { changes });
+      return out({ ok: true, user: userView(data) });
+    }
+    if (action === 'deleteUser') {
+      const { data: u } = await db.from('app_users').select('id,username').eq('id', String(p.id || '')).maybeSingle();
+      if (!u) return out({ ok: false, message: 'User not found.' });
+      if (u.id === session.u) return out({ ok: false, message: 'You cannot delete your own account.' });
+      const { error } = await db.from('app_users').delete().eq('id', u.id);
+      if (error) return out({ ok: false, message: error.message });
+      userCache = { at: 0, map: null };
+      await audit(actor, 'USER_DELETED', u.username, {});
+      return out({ ok: true });
+    }
+    if (action === 'listAudit') {
+      const f = p.filters || {};
+      const rows = await fetchAll(() => {
+        let q = db.from('system_audit').select('audit_id,timestamp,actor_id,action,target_id,details').order('timestamp', { ascending: false }).order('audit_id');
+        if (DATE_RE.test(f.fromDate || '')) q = q.gte('timestamp', `${f.fromDate}T00:00:00+05:30`);
+        if (DATE_RE.test(f.toDate || '')) q = q.lt('timestamp', new Date(Date.parse(`${f.toDate}T00:00:00+05:30`) + 86400000).toISOString());
+        if (f.actor) q = q.ilike('actor_id', '%' + String(f.actor).replace(/[%,()]/g, ' ') + '%');
+        if (f.action) q = q.ilike('action', '%' + String(f.action).replace(/[%,()]/g, ' ') + '%');
+        return q;
+      }, 5000);
+      return out({ ok: true, total: rows.length, logs: rows.map((x) => ({ id: x.audit_id, date: istDate(x.timestamp), time: istTime(x.timestamp), actor: x.actor_id || '', action: x.action || '', target: x.target_id || '', details: x.details && Object.keys(x.details).length ? JSON.stringify(x.details) : '' })) });
+    }
+
+    /* ================= REPORTS ================= */
+    if (action === 'generateDailyReport' || action === 'generateMonthlyReport') {
+      const daily = action === 'generateDailyReport';
+      let build: () => any; let period: string;
+      if (daily) {
+        const d = String(p.date || '');
+        if (!DATE_RE.test(d)) return out({ ok: false, message: 'Provide date as YYYY-MM-DD.' });
+        period = d;
+        build = () => db.from('gate_logs').select('*').eq('scan_day', d).order('timestamp').order('id');
+      } else {
+        const m = String(p.month || '');
+        if (!/^\d{4}-\d{2}$/.test(m)) return out({ ok: false, message: 'Provide month as YYYY-MM.' });
+        const [y, mo] = m.split('-').map(Number);
+        const next = new Date(Date.UTC(y, mo, 1)); const nextDay = `${next.getUTCFullYear()}-${String(next.getUTCMonth() + 1).padStart(2, '0')}-01`;
+        period = m;
+        build = () => db.from('gate_logs').select('*').gte('scan_day', `${m}-01`).lt('scan_day', nextDay).order('timestamp').order('id');
+      }
+      const logs = (await fetchAll(build)).map(withIST);
+      const cols = ['date', 'time', 'register_no', 'student_name', 'gender', 'department', 'year', 'hostel_status', 'institution', 'direction', 'gate', 'scanned_by', 'method', 'activity', 'reason', 'remarks', 'books_taken', 'books_returned', 'barcode_id'];
+      const ins = (a: any[]) => a.filter((x) => x.direction === 'IN').length;
+      const outs = (a: any[]) => a.filter((x) => x.direction === 'OUT').length;
+      const uniq = (a: any[]) => new Set(a.map((x) => x.barcode_id)).size;
+      const summary: [string, number][] = [['Total scans', logs.length], ['IN', ins(logs)], ['OUT', outs(logs)], ['Unique students', uniq(logs)], ['Manual entries', logs.filter((x) => x.method === 'MANUAL').length]];
+      const tables: { title: string; headers: string[]; rows: unknown[][] }[] = [];
+      if (daily) {
+        const byDept = countBy(logs, (x) => x.department || '-');
+        tables.push({ title: 'Department-wise summary', headers: ['department', 'in', 'out', 'unique_students'], rows: [...byDept].sort().map(([k, a]) => [k, ins(a), outs(a), uniq(a)]) });
+      } else {
+        const byDay = countBy(logs, (x) => x.date);
+        tables.push({ title: 'Day-wise summary', headers: ['date', 'total_scans', 'in', 'out', 'unique_students'], rows: [...byDay].sort().map(([k, a]) => [k, a.length, ins(a), outs(a), uniq(a)]) });
+        const byStu = countBy(logs, (x) => x.barcode_id);
+        tables.push({ title: 'Student-wise summary', headers: ['register_no', 'student_name', 'department', 'year', 'days_present', 'in', 'out'], rows: [...byStu.values()].map((a) => [a[0].register_no, a[0].student_name, a[0].department, a[0].year, new Set(a.map((x) => x.date)).size, ins(a), outs(a)]).sort((a, b) => String(a[0]).localeCompare(String(b[0]))) });
+      }
+      tables.unshift({ title: 'Gate logs', headers: cols, rows: logs.map((x) => cols.map((k) => x[k] ?? '')) });
+      return out({ ok: true, title: daily ? 'Daily Gate Report' : 'Monthly Gate Report', period, generatedAt: new Date().toLocaleString('en-IN', { timeZone: TZ }), summary, tables });
+    }
+
+    /* ================= ADMIN ONLY BELOW ================= */
+    if (action === 'queryLogs') {
+      const rows = await fetchAll(() => logFilters(db.from('gate_logs').select('*'), p.filters || {}).order('timestamp', { ascending: false }).order('id'), 20000);
+      return out({ ok: true, logs: rows.map(withIST), total: rows.length });
+    }
+    if (action === 'getDashboard') {
+      const today = indiaDay();
+      const logs = await fetchAll(() => db.from('gate_logs').select('*').eq('scan_day', today).order('timestamp', { ascending: false }).order('id'), 20000);
+      const latest = new Map<string, any>();
+      logs.forEach((x) => { if (!latest.has(x.barcode_id)) latest.set(x.barcode_id, x); });
+      const activeOutRaw = [...latest.values()].filter((x) => x.direction === 'OUT');
+      const recentRaw = logs.slice(0, 30);
+      const stu = await studentsByBarcode([...activeOutRaw, ...recentRaw].map((x) => x.barcode_id));
+      const masks = (x: any) => { const s = stu.get(x.barcode_id) || {}; return { mobileMasked: mask(s.student_mobile), parentMasked: mask(s.parent_mobile) }; };
+      const pending = (await db.from('sheets_sync_queue').select('id', { count: 'exact', head: true }).neq('status', 'DONE')).count || 0;
+      return out({
+        ok: true, today, pendingSheetsSync: pending,
+        dashboard: {
+          todayTotal: logs.length, todayIn: logs.filter((x) => x.direction === 'IN').length, todayOut: logs.filter((x) => x.direction === 'OUT').length,
+          gatesToday: new Set(logs.map((x) => x.gate)).size,
+          activeOut: activeOutRaw.map((x) => ({ name: x.student_name, registerNo: x.register_no, department: x.department, timestamp: x.timestamp, gate: x.gate, durationMinutes: Math.max(0, Math.round((Date.now() - new Date(x.timestamp).getTime()) / 60000)), barcode: x.barcode_id, ...masks(x) })),
+          recentEvents: recentRaw.map((x) => ({ timestamp: x.timestamp, name: x.student_name, registerNo: x.register_no, direction: x.direction, gate: x.gate, method: x.method, activity: x.activity, barcode: x.barcode_id, ...masks(x) })),
+        },
+      });
+    }
+    if (action === 'searchStudents' || action === 'studentMaster') {
+      const f = p.filters || {};
+      const rows = await fetchAll(() => {
+        let q = db.from('students').select('*').order('student_name').order('barcode_id');
+        if (p.query) { const t = String(p.query).replace(/[%,()]/g, ' '); q = q.or(`student_name.ilike.%${t}%,register_no.ilike.%${t}%,barcode_id.ilike.%${t}%`); }
+        if (f.department) q = q.eq('department', f.department);
+        if (f.year) q = q.eq('year', f.year);
+        if (f.hostel) q = q.eq('hostel_status', f.hostel);
+        if (f.institution) q = q.eq('institution', f.institution);
+        if (f.cardStatus) q = q.eq('card_status', f.cardStatus);
+        return q;
+      }, action === 'searchStudents' ? 50 : 5000);
+      const masked = (r: any) => ({ ...r, student_mobile: mask(r.student_mobile), parent_mobile: mask(r.parent_mobile) });
+      /* Staff see the full list but phone numbers stay masked; admin sees everything. */
+      return out({ ok: true, students: action === 'searchStudents' ? rows.map(studentView) : (session.r === 'admin' ? rows : rows.map(masked)), total: rows.length });
+    }
+    if (action === 'createOuting') {
+      const x = p.outing || {}; const s = await studentFor(x.barcode || code);
+      if (!s) return out({ ok: false, message: 'Student not found.' });
+      const row = { request_id: 'OUT-' + crypto.randomUUID().slice(0, 8), barcode_id: s.barcode_id, register_no: s.register_no, student_name: s.student_name, department: s.department, reason: x.reason || '', destination: x.destination || '', requested_departure: x.requestedDeparture || null, expected_return: x.expectedReturn || null, remarks: x.remarks || '', request_type: x.type || 'OUT', status: 'PENDING' };
+      const { data, error } = await db.from('outing_requests').insert(row).select().single();
+      if (error) return out({ ok: false, message: error.message });
+      const sync = await enqueueAndMirror('outing_requests', row.request_id, 'outingMirror', { action: 'outingMirror', row: data });
+      return out({ ok: true, outing: data, sheetsSynced: sync.synced });
+    }
+    if (action === 'listOutings') {
+      const { data, error } = await db.from('outing_requests').select('*').order('created_at', { ascending: false }).limit(2000);
+      if (error) return out({ ok: false, message: error.message });
+      const stu = await studentsByBarcode((data || []).map((x: any) => x.barcode_id));
+      return out({
+        ok: true,
+        outings: (data || []).map((x: any) => ({
+          Request_ID: x.request_id, Request_Type: x.request_type, Barcode_ID: x.barcode_id, Register_No: x.register_no, Student_Name: x.student_name,
+          Department: x.department, Reason: x.reason, Destination: x.destination, Requested_Departure: x.requested_departure, Expected_Return: x.expected_return,
+          Status: x.status, Approved_By: x.approved_by, Decision_At: x.decision_at, Actual_Departure: x.actual_departure, Actual_Return: x.actual_return,
+          Mobile_Masked: mask(stu.get(x.barcode_id)?.student_mobile), Parent_Masked: mask(stu.get(x.barcode_id)?.parent_mobile),
+        })),
+      });
+    }
+    if (action === 'updateOuting') {
+      if (!['APPROVED', 'REJECTED', 'RETURNED', 'CANCELLED'].includes(String(p.status))) return out({ ok: false, message: 'Status must be APPROVED, REJECTED, RETURNED or CANCELLED.' });
+      const patch: any = { status: p.status, approved_by: actor, decision_at: nowISO(), remarks: p.remarks || '' };
+      if (p.status === 'RETURNED') patch.actual_return = nowISO();
+      if (p.status === 'APPROVED') patch.actual_departure = nowISO();
+      const { data, error } = await db.from('outing_requests').update(patch).eq('request_id', p.requestId).select().single();
+      if (error) return out({ ok: false, message: error.message });
+      await audit(actor, 'OUTING_' + p.status, String(p.requestId), {});
+      const sync = await enqueueAndMirror('outing_requests', String(data.request_id), 'outingUpdateMirror', { action: 'outingUpdateMirror', row: data });
+      return out({ ok: true, outing: data, sheetsSynced: sync.synced });
+    }
+    if (action === 'outingStatus') {
+      const s = await studentFor(code); if (!s) return out({ ok: true, status: 'NONE' });
+      const { data, error } = await db.from('outing_requests').select('*').eq('barcode_id', s.barcode_id).order('created_at', { ascending: false }).limit(1);
+      if (error) throw error;
+      const x = data?.[0];
+      return out(x ? { ok: true, status: x.status, type: x.request_type, approver: x.approved_by } : { ok: true, status: 'NONE' });
+    }
+    if (action === 'getSettings') {
+      const { data, error } = await db.from('system_settings').select('*').eq('key', 'warden').maybeSingle();
+      if (error) throw error;
+      return out({ ok: true, settings: data?.value || { wardenEnabled: false, wardenScope: 'OUT' } });
+    }
+    if (action === 'saveSettings') {
+      const settings = p.settings || {};
+      const { error } = await db.from('system_settings').upsert({ key: 'warden', value: settings });
+      if (error) throw error;
+      await audit(actor, 'SETTINGS_SAVED', 'warden', settings);
+      await enqueueAndMirror('system_settings', 'warden', 'settingsMirror', { action: 'settingsMirror', settings });
+      return out({ ok: true, settings });
+    }
+    if (action === 'listPermissions') {
+      const { data, error } = await db.from('staff_permissions').select('*').order('name');
+      if (error) throw error;
+      return out({ ok: true, permissions: (data || []).map((x: any) => ({ Staff_ID: x.staff_id, Name: x.name, Email: x.email, Role: x.role, Allowed_Gates: x.allowed_gates, Enabled: x.enabled, Updated_At: x.updated_at })) });
+    }
+    if (action === 'savePermission') {
+      const x = p.permission || {};
+      const row = { staff_id: x.staffId, name: x.name, email: x.email, role: x.role, allowed_gates: x.allowedGates, enabled: x.enabled !== false, updated_at: nowISO() };
+      const { data, error } = await db.from('staff_permissions').upsert(row).select().single();
+      if (error) throw error;
+      await enqueueAndMirror('staff_permissions', String(row.staff_id), 'permissionMirror', { action: 'permissionMirror', row: data });
+      return out({ ok: true, permission: data });
+    }
+    if (action === 'saveFilteredReport') return out({ ok: true, message: 'Filtered report data is queried from Supabase; export it in the browser.' });
+
+    if (action === 'retrySheetsSync') {
+      const { data, error } = await db.from('sheets_sync_queue').select('*').neq('status', 'DONE').order('created_at').limit(100);
+      if (error) throw error;
+      let done = 0;
+      for (const q of data || []) {
+        try {
+          await postMirror(q.payload);
+          await db.from('sheets_sync_queue').update({ status: 'DONE', attempts: q.attempts + 1, last_error: null, updated_at: nowISO() }).eq('id', q.id);
+          if (q.entity_type === 'gate_logs') await markLogs([q.entity_id], true, null);
+          done++;
+        } catch (e) {
+          await db.from('sheets_sync_queue').update({ status: 'FAILED', attempts: q.attempts + 1, last_error: String(e), updated_at: nowISO() }).eq('id', q.id);
+          if (String(e).includes('not configured')) break;
+        }
+      }
+      return out({ ok: true, processed: done, checked: (data || []).length });
+    }
+    /* Push every gate log not yet in Google Sheets (first-time setup / catch-up). */
+    if (action === 'backfillSheets') {
+      const rows = await fetchAll(() => db.from('gate_logs').select('*').eq('sheets_synced', false).order('timestamp').order('id'), 5000);
+      let sent = 0;
+      try {
+        for (let i = 0; i < rows.length; i += 100) {
+          const chunk = rows.slice(i, i + 100);
+          await postMirror({ action: 'bulkGateLogs', rows: chunk.map(withIST) });
+          await markLogs(chunk.map((x) => x.id), true, null);
+          sent += chunk.length;
+        }
+      } catch (e) { return out({ ok: false, sent, total: rows.length, message: String(e) }); }
+      return out({ ok: true, sent, total: rows.length });
+    }
+
+    return out({ ok: false, message: `Action '${action}' not supported.` }, 400);
+  } catch (e) {
+    return out({ ok: false, message: String((e as Error)?.message || e) }, 500);
+  }
+});

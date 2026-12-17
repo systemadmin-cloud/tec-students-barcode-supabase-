@@ -1,0 +1,23 @@
+# Hostel monitoring + Student portal - setup (5 steps)
+
+1. **Database** - Supabase > SQL Editor > run `supabase/migrations/202612170001_hostel_requests.sql`
+2. **Push keys** - run `npx web-push generate-vapid-keys`, then set 3 secrets:
+   `npx supabase secrets set VAPID_PUBLIC_KEY=... VAPID_PRIVATE_KEY=... VAPID_SUBJECT=mailto:you@college.edu`
+3. **Deploy the function** - `npx supabase functions deploy tec-api` (ping should show version `2026-12-17-hostel-portal`)
+4. **Deploy the website** (Vercel, as before). New pages: `hostel.html`, `student-portal/`
+5. **Users** - Users & activity -> create logins with the new roles:
+   - Principal (can approve), Other authority (HOD/dean; tick "Can approve" or leave view-only), Warden (boys / girls / all)
+   - They log in at `/hostel.html`. Then press "Enable phone alerts" once on each phone / computer.
+
+## Students
+- Student portal = folder `student-portal/` (works at `/student-portal` now, or deploy that folder alone to its own domain; it only needs `config.js`).
+- First time: "First time? Activate" -> register number + the mobile number registered in the student master + new password.
+- Wrong / missing mobile? Warden or admin: Hostel monitoring -> "Student login" -> set password.
+- Hostel students only (day scholars are refused).
+
+## How it works
+Student applies -> warden/principal/others get a live notification (red number on the bell, phone notification panel, app icon badge) -> approve/reject -> student is notified.
+Gate scanner: approved request lets the student go OUT (when warden approval is on in Security desk settings), the scan marks it "Out now", the return scan marks it "Returned"; late returns notify staff. Hostel page shows Out now / Overdue / gate movement.
+
+## Phones
+Android Chrome: works directly. iPhone: Share -> Add to Home Screen, open from the icon (iOS 16.4+).

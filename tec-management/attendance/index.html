@@ -48,7 +48,7 @@ button.b{padding:10px 14px;border-radius:8px;border:1px solid #bb005c;background
   </div>
   <div id="reportView" hidden><div class="bar"><button class="b alt" id="csv">⬇ CSV</button></div><div class="tablewrap"><table><thead><tr><th>Reg no</th><th>Name</th><th>Dept</th><th>Year</th><th>Late</th><th>Present</th><th>Absent</th><th>OD</th><th>Attendance %</th><th>Notes</th></tr></thead><tbody id="rbody"></tbody></table></div></div>
 </div></div>
-<script src="config.js"></script><script src="api.js"></script>
+<script src="/attendance/config.js"></script><script src="/attendance/api.js"></script>
 <script>
 const $ = id => document.getElementById(id), call = (a, x = {}) => ATT.api(Object.assign({ action: a }, x));
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));

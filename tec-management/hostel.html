@@ -1,0 +1,207 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TEC Hostel Monitoring</title><meta name="theme-color" content="#7d0040"><link rel="icon" href="icon-192.png"><link rel="manifest" href="hostel.webmanifest"><link rel="apple-touch-icon" href="icon-192.png">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#fbf1f6;color:#26121c;font-family:'Nunito Sans',Arial,sans-serif;font-size:14px}
+header{background:#7d0040;color:#fff;padding:12px 16px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}header h1{margin:0;font-size:20px}header p{margin:2px 0 0;font-size:12px;opacity:.85}header a{color:#fff}
+.hact{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.bell{position:relative;border:0;background:#fff;color:#7d0040;border-radius:50%;width:42px;height:42px;font-size:20px;cursor:pointer}
+#badge{position:absolute;top:-4px;right:-4px;min-width:20px;height:20px;border-radius:10px;background:#c0002f;color:#fff;font-size:12px;font-weight:800;display:none;align-items:center;justify-content:center;padding:0 5px}
+.npanel{position:fixed;right:10px;top:64px;width:min(380px,calc(100vw - 20px));max-height:70vh;overflow:auto;background:#fff;border:1px solid #ecd5e1;border-radius:14px;box-shadow:0 14px 40px rgba(125,0,64,.3);z-index:6000}
+.npanel h3{margin:0;padding:12px 14px;border-bottom:1px solid #f1e3ea;color:#7d0040;display:flex;justify-content:space-between;align-items:center}
+.ni{padding:10px 14px;border-bottom:1px solid #f6ecf1;cursor:pointer}.ni.un{background:#fff6fa;border-left:4px solid #bb005c}.ni b{display:block}.ni span{color:#7a6571;font-size:12px}
+.wrap{max-width:1250px;margin:0 auto;padding:12px}.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}
+.tabs{display:flex;gap:6px;flex-wrap:wrap}.tab{padding:9px 14px;border:1px solid #d9b9ca;background:#fff;border-radius:20px;font-weight:800;color:#7d0040;cursor:pointer}.tab.on{background:#bb005c;color:#fff;border-color:#bb005c}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin:10px 0}
+.card{background:#fff;border:1px solid #ecd5e1;border-radius:12px;padding:10px 12px;cursor:pointer}.card b{display:block;font-size:26px;color:#7d0040}.card span{font-size:12px;color:#7a6571}
+.card.warn b{color:#b27a00}.card.out b{color:#d9650a}.card.in b{color:#168a3c}.card.red b{color:#c0002f}
+.filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;background:#fff;border:1px solid #ecd5e1;border-radius:12px;padding:10px}
+.filters label{font-size:11px;font-weight:800;color:#7a6571;display:block;margin-bottom:3px}
+input,select,textarea{width:100%;padding:9px;border:1px solid #d9b9ca;border-radius:8px;font:inherit;background:#fff}
+button.b{padding:9px 13px;border-radius:8px;border:1px solid #bb005c;background:#bb005c;color:#fff;font-weight:800;cursor:pointer}button.b.alt{background:#fff;color:#7d0040}button.b.sm{padding:5px 9px;font-size:12px}button.b.red{background:#c0002f;border-color:#c0002f}button.b.grn{background:#168a3c;border-color:#168a3c}
+.tablewrap{overflow:auto;max-height:68vh;background:#fff;border:1px solid #ecd5e1;border-radius:12px;margin-top:10px}
+table{border-collapse:collapse;width:100%}th,td{padding:8px 9px;border-bottom:1px solid #f1e3ea;text-align:left;white-space:nowrap;vertical-align:top}th{position:sticky;top:0;background:#7d0040;color:#fff;font-size:12px}td.w{white-space:normal;min-width:190px;max-width:300px}
+.badge{display:inline-block;padding:3px 9px;border-radius:12px;font-weight:800;font-size:12px}
+.b-pend{background:#fff1c7;color:#8a5a00}.b-app{background:#d7f5df;color:#0f6b2d}.b-rej{background:#ffd9df;color:#a40027}.b-out{background:#ffe8d2;color:#b24d00}.b-in{background:#dff0ff;color:#0b4f8a}.b-no{background:#eee;color:#666}.b-blk{background:#c0002f;color:#fff}
+.msg{padding:10px;border-radius:8px;margin:8px 0;background:#f8e4ef}.msg.err{background:#ffd9df;color:#a40027;font-weight:700}.small{font-size:12px;color:#7a6571}
+.modalbg{position:fixed;inset:0;background:rgba(45,10,29,.6);display:none;align-items:center;justify-content:center;padding:14px;z-index:7000}.modal{background:#fff;border-radius:14px;padding:16px;width:100%;max-width:440px}.modal h3{margin:0 0 6px;color:#7d0040}
+#toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:#2d0a1d;color:#fff;padding:12px 18px;border-radius:12px;font-weight:700;z-index:8000;display:none;max-width:92vw}
+</style></head><body>
+<header>
+  <div><h1>🏫 Student Permissions</h1><p>Hostel and day scholar leave · permission · outing requests and live movement · <a href="./" class="tec-home">⊞ Menu</a> · <a href="warden.html">Warden dashboard</a></p></div>
+  <div class="hact"><button class="b alt sm" id="pushBtn" hidden></button><button class="b alt sm" id="pwBtn" hidden>🔑 Student login</button><button class="bell" id="bell" aria-label="Notifications">🔔<span id="badge">0</span></button></div>
+</header>
+<div class="npanel" id="npanel" hidden><h3>Notifications <button class="b alt sm" id="markRead">Mark all read</button></h3><div id="nlist"></div></div>
+<div class="wrap">
+  <div id="notice"></div><div id="pushHint" class="msg" hidden></div>
+  <div class="bar"><div class="tabs" id="scopeTabs"></div><div class="tabs" id="typeTabs"></div><div class="tabs" id="hostelTabs"></div><span style="flex:1"></span><label class="small"><input type="checkbox" id="live" checked style="width:auto"> Live</label><button class="b" id="refresh">↻ Refresh</button></div>
+  <div class="cards" id="cards"></div>
+  <div class="bar"><div class="tabs" id="viewTabs"><button class="tab on" data-v="requests">Requests</button><button class="tab" data-v="out">Out now</button><button class="tab" data-v="movement">Gate movement</button></div><span style="flex:1"></span><span class="small" id="count"></span><button class="b alt" id="csv">⬇ CSV</button></div>
+  <div class="filters" id="filters">
+    <div class="f-req"><label>Type</label><select id="fType"><option value="">All</option><option value="LEAVE">Leave</option><option value="OUTING">Outing</option><option value="PERMISSION">Permission</option></select></div>
+    <div class="f-req"><label>Status</label><select id="fStatus"><option value="">All</option><option value="MINE">Waiting for me</option><option value="PENDING">Waiting for approval (all)</option><option value="APPROVED">Approved</option><option value="OUT">Out now</option><option value="OVERDUE">Overdue</option><option value="COMPLETED">Returned</option><option value="REJECTED">Rejected</option><option value="CANCELLED">Cancelled</option></select></div>
+    <div class="f-req"><label>Department</label><select id="fDept"><option value="">All</option></select></div>
+    <div class="f-req"><label>Year</label><select id="fYear"><option value="">All</option></select></div>
+    <div class="f-req"><label>Name / register no</label><input id="fQ" placeholder="Search"></div>
+    <div class="f-req"><label>From date</label><input type="date" id="fFrom"></div>
+    <div class="f-req"><label>To date</label><input type="date" id="fTo"></div>
+    <div class="f-mov" hidden><label>Date</label><input type="date" id="fDay"></div>
+  </div>
+  <div class="tablewrap"><table><thead id="thead"></thead><tbody id="tbody"></tbody></table></div>
+</div>
+<div class="modalbg" id="mbg"><div class="modal"><h3 id="mTitle"></h3><div class="small" id="mSub"></div><label class="small" style="display:block;margin-top:10px" id="mLbl">Remarks</label><textarea id="mText" rows="3" maxlength="300"></textarea><div id="mErr" class="msg err" hidden></div><div style="display:flex;gap:8px;margin-top:12px;justify-content:flex-end"><button class="b alt" id="mCancel">Close</button><button class="b" id="mOk">Confirm</button></div></div></div>
+<div id="toast"></div>
+<script src="supabase-config.js"></script><script src="supabase-api.js"></script><script src="auth.js" data-role="hostel"></script><script src="push-client.js"></script>
+<script>
+const $ = id => document.getElementById(id), call = (action, x = {}) => TEC_SUPABASE_API(Object.assign({ action }, x));
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = v => v ? new Date(v).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: true }) : '';
+const TL = { LEAVE: '🏠 Leave', OUTING: '🚶 Outing', PERMISSION: '📝 Permission' }, GL = { BOYS: 'Boys', GIRLS: 'Girls', OTHER: 'Other' };
+const SB = { PENDING: ['b-pend', 'Waiting'], APPROVED: ['b-app', 'Approved'], OUT: ['b-out', 'Out now'], COMPLETED: ['b-in', 'Returned'], REJECTED: ['b-rej', 'Rejected'], CANCELLED: ['b-no', 'Cancelled'], OVERDUE: ['b-blk', 'OVERDUE'] };
+const SW = 'push-sw.js', scope = TEC_AUTH.role() === 'admin' ? 'ALL' : TEC_AUTH.scope();
+let pscope = '', POS = false, CHAINON = false, stype = TEC_AUTH.role() === 'warden' ? 'HOSTEL' : 'ALL', view = 'requests', group = scope, CAN = false, ROWS = [], OUTS = [], EVS = [], lastUnread = null, lastPending = null, busy = false;
+
+$('hostelTabs').innerHTML = (scope === 'ALL' ? [['ALL', 'Overall'], ['BOYS', 'Boys hostel'], ['GIRLS', 'Girls hostel']] : [[scope, scope === 'BOYS' ? 'Boys hostel' : 'Girls hostel']]).map(t => `<button class="tab${t[0] === group ? ' on' : ''}" data-h="${t[0]}">${t[1]}</button>`).join('');
+if (TEC_AUTH.role() !== 'warden') {
+  $('typeTabs').innerHTML = [['ALL', 'All students'], ['HOSTEL', 'Hostel'], ['DAY_SCHOLAR', 'Day scholars']].map(t => `<button class="tab${t[0] === stype ? ' on' : ''}" data-s="${t[0]}">${t[1]}</button>`).join('');
+  $('typeTabs').onclick = e => { const b = e.target.closest('[data-s]'); if (!b) return; stype = b.dataset.s; [...$('typeTabs').children].forEach(x => x.classList.toggle('on', x === b)); loadAll(); };
+}
+$('hostelTabs').onclick = e => { const b = e.target.closest('[data-h]'); if (!b) return; group = b.dataset.h; [...$('hostelTabs').children].forEach(x => x.classList.toggle('on', x === b)); loadAll(); };
+$('viewTabs').onclick = e => { const b = e.target.closest('[data-v]'); if (b) setView(b.dataset.v); };
+function setView(v) { view = v; [...$('viewTabs').children].forEach(x => x.classList.toggle('on', x.dataset.v === v)); document.querySelectorAll('.f-req').forEach(e => e.hidden = v !== 'requests'); document.querySelectorAll('.f-mov').forEach(e => e.hidden = v !== 'movement'); loadView(); }
+$('fDay').value = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+['fType', 'fStatus', 'fFrom', 'fTo', 'fDay', 'fDept', 'fYear'].forEach(i => $(i).onchange = loadView);
+let qt; $('fQ').oninput = () => { clearTimeout(qt); qt = setTimeout(loadView, 350); };
+$('refresh').onclick = loadAll;
+
+async function loadCards() {
+  const r = await call('hostelOverview', { group, studentType: stype, permScope: pscope });
+  if (!r.ok) { $('notice').innerHTML = `<div class="msg err">${esc(r.message)}</div>`; return; }
+  CAN = r.canDecide; POS = r.positioned; CHAINON = r.chain; setupRole(r);
+  $('notice').innerHTML = (CAN || POS ? '' : '<div class="msg">You can view everything here. Approving or rejecting is not enabled for your login.</div>') + (!POS && TEC_AUTH.role() === 'warden' ? '' : `<div class="small" style="margin:6px 0">College permission: ${CHAINON ? 'every level (class incharge → HOD → principal) must approve in order.' : 'each level can approve directly or send it to the next level.'}</div>`);
+  const C = (n, l, cls, go) => `<div class="card ${cls}" data-go="${go}"><b>${n}</b><span>${l}</span></div>`;
+  $('cards').innerHTML = C(r.mine, 'Waiting for you', 'warn', 'MINE') + C(r.pending, 'All waiting', 'warn', 'PENDING') + C(r.approved, 'Approved (upcoming)', 'in', 'APPROVED') + C(r.out, 'Out now', 'out', 'OUT') + C(r.onLeave, 'On leave', 'out', 'LEAVE') + C(r.overdue, 'Overdue return', 'red', 'OVERDUE') + (POS ? '' : C(r.hostelStudents, 'Hostel students', '', ''));
+  lastPending = r.pending;
+}
+$('cards').onclick = e => { const c = e.target.closest('[data-go]'); if (!c || !c.dataset.go) return; const g = c.dataset.go; setView('requests'); $('fType').value = g === 'LEAVE' ? 'LEAVE' : ''; $('fStatus').value = g === 'LEAVE' ? 'OUT' : g; loadView(); };
+
+async function loadView(silent) {
+  if (view === 'requests') {
+    const r = await call('hostelRequests', { group, studentType: stype, permScope: pscope, dept: $('fDept').value, year: $('fYear').value, type: $('fType').value, status: $('fStatus').value, q: $('fQ').value.trim(), fromDate: $('fFrom').value, toDate: $('fTo').value });
+    if (!r.ok) { $('notice').innerHTML = `<div class="msg err">${esc(r.message)}</div>`; return; }
+    ROWS = r.requests; CAN = r.canDecide; fillOpts('fDept', ROWS.map(x => x.dept)); fillOpts('fYear', ROWS.map(x => x.year));
+  } else {
+    const r = await call('hostelMovements', { group, date: $('fDay').value });
+    if (!r.ok) { $('notice').innerHTML = `<div class="msg err">${esc(r.message)}</div>`; return; }
+    OUTS = r.outNow; EVS = r.events;
+  }
+  render();
+}
+function fillOpts(id, vals) { const el = $(id), cur = el.value, set = new Set([...[...el.options].map(o => o.value).filter(Boolean), ...vals.filter(Boolean)]); el.innerHTML = '<option value="">All</option>' + [...set].sort().map(v => `<option>${esc(v)}</option>`).join(''); el.value = cur; }
+function render() {
+  let head, rows, n;
+  if (view === 'requests') {
+    head = ['Student', 'Dept / Year', 'Type', 'From', 'To', 'Reason / destination', 'Parent informed', 'Status', 'Decision', ''];
+    rows = ROWS.map(r => { const st = SB[r.overdue ? 'OVERDUE' : r.status] || ['b-no', r.status]; return `<tr><td><b>${esc(r.name)}</b><br><span class="small">${esc(r.reg)} · ${GL[r.grp] || ''} · ${r.studentType === 'HOSTEL' ? 'Hostel' : 'Day scholar'}</span></td><td>${esc(r.dept)}<br><span class="small">${esc(r.year)}</span></td><td>${TL[r.type]}<br><span class="small">${esc(r.category)}</span><br><span class="badge ${r.scope === 'COLLEGE' ? 'b-in' : 'b-pend'}">${r.scope === 'COLLEGE' ? '🏫 College' : '🏠 Hostel'}</span></td><td>${fmt(r.from)}</td><td>${fmt(r.to)}</td><td class="w">${esc(r.reason)}${r.destination ? '<br><span class="small">📍 ' + esc(r.destination) + '</span>' : ''}</td><td>${r.parentInformed ? '✔ Yes' : '—'}</td><td><span class="badge ${st[0]}">${st[1]}</span>${stageText(r) ? '<br><span class="small"><b>' + stageText(r) + '</b></span>' : ''}${r.actualOut ? '<br><span class="small">Out ' + fmt(r.actualOut) + '</span>' : ''}${r.actualIn ? '<br><span class="small">In ' + fmt(r.actualIn) + '</span>' : ''}</td><td class="w">${trailText(r)}${r.decidedBy && !(r.approvals || []).length ? esc(r.decidedBy) + '<br><span class="small">' + fmt(r.decisionAt) + (r.remarks ? ' · ' + esc(r.remarks) : '') + '</span>' : ''}${!r.decidedBy && !(r.approvals || []).length ? '<span class="small">Applied ' + fmt(r.createdAt) + '</span>' : ''}${routeText(r) ? '<div class="small" style="margin-top:4px">➡️ ' + routeText(r) + '</div>' : ''}</td><td>${actions(r)}</td></tr>`; }).join('');
+    n = ROWS.length + ' requests';
+  } else if (view === 'out') {
+    head = ['Student', 'Dept / Year', 'Hostel', 'Out since', 'Reason', 'Expected back', 'Status'];
+    rows = OUTS.map(o => `<tr><td><b>${esc(o.name)}</b><br><span class="small">${esc(o.reg)}</span></td><td>${esc(o.dept)}<br><span class="small">${esc(o.year)}</span></td><td>${GL[o.grp] || ''}</td><td>${fmt(o.since)}</td><td class="w">${o.type ? TL[o.type] + ' · ' : ''}${esc(o.reason || 'Gate scan (no request)')}${o.destination ? '<br><span class="small">📍 ' + esc(o.destination) + '</span>' : ''}</td><td>${o.to ? fmt(o.to) : '—'}</td><td><span class="badge ${o.overdue ? 'b-blk' : 'b-out'}">${o.overdue ? 'OVERDUE' : 'Out'}</span></td></tr>`).join('');
+    n = OUTS.length + ' hostel students out';
+  } else {
+    head = ['Time', 'Student', 'Dept / Year', 'Hostel', 'Direction', 'Gate', 'Scanned by'];
+    rows = EVS.map(e => `<tr><td>${esc(e.time)}</td><td><b>${esc(e.name)}</b><br><span class="small">${esc(e.reg)}</span></td><td>${esc(e.dept)} · ${esc(e.year)}</td><td>${GL[e.grp] || ''}</td><td><span class="badge ${e.direction === 'OUT' ? 'b-out' : 'b-app'}">${esc(e.direction)}</span></td><td>${esc(e.gate)}</td><td>${esc(e.by)}</td></tr>`).join('');
+    n = EVS.length + ' movements';
+  }
+  $('thead').innerHTML = '<tr>' + head.map(h => `<th>${h}</th>`).join('') + '</tr>';
+  $('tbody').innerHTML = rows || `<tr><td colspan="${head.length}" class="small" style="padding:20px">Nothing to show.</td></tr>`; $('count').textContent = n;
+}
+const LV = [['CLASS_INCHARGE', 'ci', 'Class incharge'], ['HOD', 'hod', 'HOD'], ['PRINCIPAL', 'principal', 'Principal']];
+const lvName = k => (LV.find(x => x[0] === k) || [0, 0, k])[2];
+const stageText = r => r.status !== 'PENDING' ? '' : r.scope === 'COLLEGE' ? (() => { const l = LV.find(x => x[0] === r.stage), n = l && r.route ? (r.route[l[1]] || []).join(', ') : ''; return l ? `⏳ ${l[2]}${n ? ' (' + esc(n) + ')' : ''}` : ''; })() : '⏳ Warden';
+const routeText = r => r.scope === 'COLLEGE' && r.route ? LV.filter(l => (r.route[l[1]] || []).length).map(l => `${l[2]}: ${esc(r.route[l[1]].join(', '))}`).join(' → ') : '';
+const trailText = r => (r.approvals || []).map(a => `${esc(lvName(a.level))}: ${esc(a.by)} ${a.action === 'REJECTED' ? '❌' : '✅'} <span class="small">${fmt(a.at)}</span>${a.remarks ? ' <span class="small">“' + esc(a.remarks) + '”</span>' : ''}`).join('<br>');
+function setupRole(r) {
+  if (setupRole.done) return; setupRole.done = true;
+  if (r.positioned) { ['hostelTabs', 'typeTabs', 'pwBtn'].forEach(i => $(i).hidden = true); [...$('viewTabs').children].forEach(b => { if (b.dataset.v !== 'requests') b.hidden = true; }); document.querySelector('header h1').textContent = '🏫 ' + (r.position === 'HOD' ? 'HOD' : 'Class incharge') + ' · Student requests'; group = 'ALL'; stype = 'ALL'; }
+  else if (TEC_AUTH.role() !== 'warden') {
+    $('scopeTabs').innerHTML = [['', 'All requests'], ['HOSTEL', 'Hostel permission'], ['COLLEGE', 'College permission']].map(t => `<button class="tab${t[0] === pscope ? ' on' : ''}" data-p="${t[0]}">${t[1]}</button>`).join('');
+    $('scopeTabs').onclick = e => { const b = e.target.closest('[data-p]'); if (!b) return; pscope = b.dataset.p; [...$('scopeTabs').children].forEach(x => x.classList.toggle('on', x === b)); loadAll(); };
+  }
+}
+function actions(r) {
+  return (r.actions || []).map(a => `<button class="b sm ${esc(a.cls)}" data-id="${esc(r.id)}" data-s="${esc(a.key)}" data-l="${esc(a.label)}">${esc(a.label)}</button> `).join('');
+}
+function actionsOld(r) {
+  if (!CAN) return '';
+  const B = (s, l, c) => `<button class="b sm ${c}" data-id="${esc(r.id)}" data-s="${s}">${l}</button> `;
+  return r.status === 'PENDING' ? B('APPROVED', 'Approve', 'grn') + B('REJECTED', 'Reject', 'red') : r.status === 'APPROVED' ? B('CANCELLED', 'Cancel', 'alt') : r.status === 'OUT' ? B('COMPLETED', 'Mark returned', 'alt') : '';
+}
+let dec = null;
+$('tbody').onclick = e => {
+  const b = e.target.closest('[data-id]'); if (!b) return;
+  const r = ROWS.find(x => x.id === b.dataset.id); dec = { id: r.id, s: b.dataset.s };
+  $('mTitle').textContent = b.dataset.l + ' · ' + TL[r.type];
+  $('mSub').textContent = `${r.name} (${r.reg}) · ${fmt(r.from)} to ${fmt(r.to)}`; $('mLbl').textContent = dec.s === 'REJECTED' ? 'Reason for rejecting (the student will see this)' : 'Remarks (optional)';
+  $('mText').value = ''; $('mErr').hidden = true; $('mbg').style.display = 'flex'; $('mText').focus();
+};
+$('mCancel').onclick = () => $('mbg').style.display = 'none';
+$('mOk').onclick = async () => {
+  $('mOk').disabled = true; const r = await call('hostelDecide', { requestId: dec.id, status: dec.s, remarks: $('mText').value.trim() }); $('mOk').disabled = false;
+  if (!r.ok) { $('mErr').textContent = r.message; $('mErr').hidden = false; return; }
+  $('mbg').style.display = 'none'; toast('Done. The student has been notified.'); loadAll();
+};
+$('csv').onclick = () => {
+  const cell = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+  const L = view === 'requests' ? [['Register', 'Name', 'Student type', 'Permission', 'Hostel', 'Dept', 'Year', 'Type', 'Category', 'From', 'To', 'Reason', 'Destination', 'Parent informed', 'Status', 'Decided by', 'Remarks', 'Out at', 'In at']].concat(ROWS.map(r => [r.reg, r.name, r.studentType, r.scope, r.grp, r.dept, r.year, r.type, r.category, fmt(r.from), fmt(r.to), r.reason, r.destination, r.parentInformed ? 'Yes' : 'No', r.overdue ? 'OVERDUE' : r.status, r.decidedBy, r.remarks, fmt(r.actualOut), fmt(r.actualIn)]))
+    : view === 'out' ? [['Register', 'Name', 'Hostel', 'Out since', 'Expected back', 'Overdue']].concat(OUTS.map(o => [o.reg, o.name, o.grp, fmt(o.since), fmt(o.to), o.overdue ? 'Yes' : 'No']))
+    : [['Time', 'Register', 'Name', 'Hostel', 'Direction', 'Gate']].concat(EVS.map(e => [e.time, e.reg, e.name, e.grp, e.direction, e.gate]));
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\uFEFF' + L.map(l => l.map(cell).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' })); a.download = 'hostel-' + view + '.csv'; a.click();
+};
+async function loadAll() { if (busy) return; busy = true; try { await Promise.all([loadCards(), loadView()]); } finally { busy = false; } }
+
+/* ---------- notifications ---------- */
+function toast(t) { const el = $('toast'); el.textContent = t; el.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => el.style.display = 'none', 5000); }
+function showCount(n) { const b = $('badge'); b.textContent = n > 99 ? '99+' : n; b.style.display = n > 0 ? 'flex' : 'none'; document.title = (n > 0 ? '(' + n + ') ' : '') + 'TEC Hostel Monitoring'; TEC_PUSH.badge(n); }
+async function poll() {
+  if (!TEC_AUTH.ok() || document.hidden && lastUnread !== null && !$('live').checked) return;
+  const r = await call('notifCount'); if (!r.ok) return;
+  showCount(r.unread);
+  if (lastUnread !== null && (r.unread > lastUnread || r.pending !== lastPending)) { if (r.unread > lastUnread) { toast('🔔 New hostel request / update'); TEC_PUSH.beep(); } if ($('live').checked) loadAll(); }
+  lastUnread = r.unread;
+}
+setInterval(() => { if ($('live').checked) poll(); }, 15000);
+navigator.serviceWorker && navigator.serviceWorker.addEventListener('message', e => { if (e.data && e.data.type === 'push') { TEC_PUSH.beep(); poll(); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
+$('bell').onclick = async () => {
+  if (!$('npanel').hidden) return closeBell();
+  $('npanel').hidden = false; $('nlist').innerHTML = '<div class="ni small">Loading…</div>';
+  const r = await call('notifList'); if (!r.ok) { $('nlist').innerHTML = `<div class="ni">${esc(r.message)}</div>`; return; }
+  $('nlist').innerHTML = r.items.map(i => `<div class="ni ${i.unread ? 'un' : ''}" data-k="${esc(i.kind)}"><b>${esc(i.title)}</b>${esc(i.body)}<br><span>${fmt(i.created_at)}</span></div>`).join('') || '<div class="ni small">No notifications yet.</div>';
+};
+async function closeBell() { $('npanel').hidden = true; await call('notifSeen'); showCount(0); lastUnread = 0; }
+$('markRead').onclick = closeBell;
+$('nlist').onclick = e => { const i = e.target.closest('.ni'); if (!i) return; closeBell(); if (i.dataset.k === 'NEW_REQUEST') { setView('requests'); $('fStatus').value = 'MINE'; loadView(); } };
+
+/* ---------- phone / computer push alerts ---------- */
+async function pushUi() {
+  const s = await TEC_PUSH.state(SW), b = $('pushBtn'), h = $('pushHint');
+  b.hidden = s === 'unsupported';
+  if (s === 'unsupported') { if (/iphone|ipad/i.test(navigator.userAgent)) { h.hidden = false; h.textContent = 'iPhone / iPad: tap Share → "Add to Home Screen", then open this page from the Home Screen icon to receive notifications.'; } return; }
+  b.textContent = s === 'on' ? '🔕 Turn off alerts' : s === 'denied' ? '🔔 Alerts blocked' : '🔔 Enable phone alerts'; b.dataset.s = s;
+  if (s === 'on') TEC_PUSH.sync(TEC_SUPABASE_API, SW);
+}
+$('pushBtn').onclick = async () => {
+  const s = $('pushBtn').dataset.s;
+  if (s === 'denied') return toast('Alerts are blocked. Allow notifications for this site in your browser / phone settings.');
+  if (s === 'on') await TEC_PUSH.disable(TEC_SUPABASE_API, SW); else { const r = await TEC_PUSH.enable(TEC_SUPABASE_API, SW); toast(r.ok ? '🔔 Alerts are on for this device.' : r.message); }
+  pushUi();
+};
+if (['admin', 'warden'].includes(TEC_AUTH.role())) {
+  $('pwBtn').hidden = false;
+  $('pwBtn').onclick = async () => {
+    const reg = prompt('Student register number (set or reset the student portal login):'); if (!reg) return;
+    const pw = prompt('New password for this student (minimum 6 characters):'); if (!pw) return;
+    const r = await call('hostelSetStudentPassword', { register: reg.trim(), password: pw }); toast(r.ok ? 'Login set for ' + r.name + '. Tell the student the password.' : r.message);
+  };
+}
+if (TEC_AUTH.ok()) { loadAll(); poll(); pushUi(); }
+</script><script>if(window.top!==window)document.querySelectorAll("a.tec-home").forEach(function(a){a.remove()})</script></body></html>

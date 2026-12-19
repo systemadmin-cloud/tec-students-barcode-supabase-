@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#7d0040">
+<title>TEC Management · Thangavelu Engineering College</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@700&family=Nunito+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>
+:root{--brand:#bb005c;--dark:#7d0040;--plum:#2d0a1d;--blush:#fbf1f6;--line:#ecd5e1;--muted:#7a6571;--side:272px}
+*{box-sizing:border-box}html,body{margin:0;height:100%}
+body{font-family:'Nunito Sans',Arial,sans-serif;color:#26121c;background:var(--blush);overflow:hidden}
+button{font:inherit;cursor:pointer}
+:focus-visible{outline:3px solid var(--brand);outline-offset:2px}
+
+/* ---------- layout ---------- */
+.shell{display:grid;grid-template-columns:var(--side) 1fr;height:100%}
+.side{background:var(--plum);color:#f3dce8;display:flex;flex-direction:column;min-height:0}
+.brand{display:flex;gap:12px;align-items:center;padding:18px 16px 14px;border-bottom:1px solid rgba(255,255,255,.1);text-decoration:none;color:inherit;cursor:pointer;background:none;border-left:0;border-right:0;border-top:0;width:100%;text-align:left}
+.brand img{width:44px;height:44px;border-radius:50%;background:#fff;flex:none}
+.brand b{font-family:'Cormorant Garamond',Georgia,serif;font-size:19px;line-height:1.05;letter-spacing:.03em;color:#fff}
+.brand small{display:block;margin-top:3px;font-size:11px;color:#d9a9c2}
+nav{overflow:auto;padding:6px 10px 16px;flex:1}
+.gt{margin:16px 8px 6px;font-size:12px;font-weight:800;color:#d9a9c2}
+.item{display:flex;align-items:center;gap:11px;width:100%;padding:10px 10px;margin:2px 0;border:0;border-radius:10px;background:none;color:#f3dce8;text-align:left;font-weight:700;font-size:15px}
+.item:hover{background:rgba(255,255,255,.08)}
+.item.on{background:var(--brand);color:#fff}
+.item .e{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;background:rgba(255,255,255,.1);font-size:16px;flex:none}
+.item.on .e{background:rgba(255,255,255,.2)}
+.item .ext{margin-left:auto;font-size:12px;opacity:.6}
+.credit{padding:10px 16px 14px;font-family:'Cormorant Garamond',Georgia,serif;font-weight:700;letter-spacing:.2em;font-size:12px;color:#d9a9c2;opacity:.7}
+
+.main{display:flex;flex-direction:column;min-width:0;min-height:0}
+.bar{display:flex;align-items:center;gap:10px;padding:10px 14px;background:#fff;border-bottom:1px solid var(--line);padding-top:max(10px,env(safe-area-inset-top))}
+.bar h1{margin:0;font-size:17px;color:var(--plum);flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ib{border:1px solid var(--line);background:var(--blush);color:var(--dark);border-radius:9px;padding:7px 12px;font-weight:700;font-size:13px;white-space:nowrap}
+.ib:hover{background:#f6d3e4}
+#burger{display:none;font-size:18px;padding:6px 11px}
+.stage{position:relative;flex:1;min-height:0}
+iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:#fff;display:none}
+iframe.on{display:block}
+
+/* ---------- home ---------- */
+.home{position:absolute;inset:0;overflow:auto;padding:26px 20px 70px}
+.home[hidden]{display:none}
+.home .in{max-width:880px;margin:0 auto}
+.home h2{margin:0;font-family:'Cormorant Garamond',Georgia,serif;font-size:clamp(28px,5vw,40px);color:var(--dark);letter-spacing:.02em}
+.home p.lead{margin:6px 0 0;color:var(--muted)}
+.home h3{margin:26px 0 10px;font-size:14px;color:var(--muted);font-weight:800}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px}
+.tile{display:flex;gap:12px;align-items:center;text-align:left;padding:13px 14px;background:#fff;border:1px solid var(--line);border-radius:12px;color:var(--plum)}
+.tile:hover{border-color:var(--brand)}
+.tile .e{font-size:24px}.tile b{display:block;font-size:15px}.tile span{font-size:12px;color:var(--muted);line-height:1.3}
+
+/* ---------- load / error notice ---------- */
+.note{position:absolute;left:50%;top:14px;transform:translateX(-50%);max-width:min(560px,92%);background:#fff;border:1px solid #f1a9c8;border-radius:12px;padding:10px 14px;font-size:14px;color:var(--dark);font-weight:700;box-shadow:0 8px 24px rgba(125,0,64,.18);z-index:3;display:none}
+.note.on{display:block}.note button{margin-left:8px}
+.loading{position:absolute;left:0;right:0;top:0;height:3px;background:linear-gradient(90deg,var(--brand),#e0407f);transform-origin:left;transform:scaleX(0);z-index:3;opacity:0}
+.loading.on{opacity:1;animation:ld 1.6s ease-out forwards}
+@keyframes ld{to{transform:scaleX(.9)}}
+.scrim{display:none}
+
+/* ---------- phone ---------- */
+@media (max-width:820px){
+  .shell{grid-template-columns:1fr}
+  .side{position:fixed;inset:0 auto 0 0;width:min(84vw,300px);z-index:20;transform:translateX(-102%);transition:transform .22s ease;box-shadow:0 0 40px rgba(0,0,0,.4)}
+  body.open .side{transform:none}
+  .scrim{position:fixed;inset:0;background:rgba(45,10,29,.5);z-index:10}
+  body.open .scrim{display:block}
+  #burger{display:block}
+}
+@media (prefers-reduced-motion:reduce){*{transition-duration:.01ms!important;animation-duration:.01ms!important}}
+</style>
+</head>
+<body>
+<div class="shell">
+  <aside class="side" id="side" aria-label="Menu">
+    <button class="brand" id="homeBtn" type="button"><img src="icon-512.png" alt="" onerror="this.style.visibility='hidden'"><span><b>Thangavelu Engineering College</b><small>Management portal</small></span></button>
+    <nav id="nav"></nav>
+    <div class="credit">THIVARA SOLUTIONS</div>
+  </aside>
+  <div class="scrim" id="scrim"></div>
+
+  <section class="main">
+    <div class="bar">
+      <button class="ib" id="burger" type="button" aria-label="Open menu">☰</button>
+      <h1 id="title">Home</h1>
+      <button class="ib" id="reload" type="button" hidden>Reload</button>
+      <button class="ib" id="newtab" type="button" hidden>Open in new tab</button>
+    </div>
+    <div class="stage" id="stage">
+      <div class="loading" id="loading"></div>
+      <div class="note" id="note"></div>
+      <div class="home" id="home"><div class="in">
+        <h2>Welcome</h2>
+        <p class="lead">Pick an app from the menu. Sign in once; the menu then shows only what your login can open.</p>
+        <div id="tiles"></div>
+      </div></div>
+    </div>
+  </section>
+</div>
+
+<script>
+const APPS = [
+  { group:'Gate & Reports', id:'admin',      icon:'🛡️', name:'Admin dashboard',     desc:'Movement, records, exports, settings',    url:'admin.html',    r:['admin'] },
+  { group:'Gate & Reports', id:'reports',    icon:'📈', name:'Gate reports',        desc:'Daily and monthly Excel reports',         url:'reports.html',  r:['admin','staff'] },
+  { group:'Gate & Reports', id:'students',   icon:'🎓', name:'Student master',      desc:'Student list and details',                url:'students.html', r:['admin','staff'] },
+
+  { group:'Hostel',         id:'warden',     icon:'🏠', name:'Warden dashboard',    desc:'Hostel students and remarks',             url:'warden.html',   r:['admin','warden'] },
+  { group:'Hostel',         id:'permissions',icon:'📝', name:'Student permissions', desc:'Leave, permission and outing approvals',  url:'hostel.html',   r:['admin','warden','principal','official'] },
+
+  { group:'Academics',      id:'attendance', icon:'📋', name:'Attendance',          desc:'Mark class attendance and reports',       url:'attendance/',   r:['admin','principal','official'] },
+  { group:'Academics',      id:'staff',      icon:'🧑‍🏫', name:'Staff dashboard',    desc:'Student history and late arrivals',       url:'staff.html',    r:['admin','principal','official'] },
+
+  { group:'Library',        id:'library',    icon:'📚', name:'Library desk',        desc:'Reader, borrow and return',               url:'library.html',  r:['admin','librarian','principal','official'] },
+
+  { group:'Administration', id:'users',      icon:'👥', name:'Users & activity',    desc:'Create logins, see who did what',         url:'users.html',    r:['admin'] }
+];
+
+/* ---------- code below needs no editing ---------- */
+const $ = id => document.getElementById(id);
+const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const frames = {};            // id -> iframe (kept alive so switching back is instant and logins stay)
+let current = null, timer = null;
+
+function sess() { try { const s = JSON.parse(localStorage.getItem('tecSession') || 'null'); return s && s.token && s.exp > Date.now() ? s : null; } catch (_) { return null; } }
+function groups() { const s = sess(), g = []; APPS.filter(a => !s || !a.r || a.r.includes(s.role)).forEach(a => { let x = g.find(y => y.t === a.group); if (!x) g.push(x = { t: a.group, list: [] }); x.list.push(a); }); return g; }
+
+function build() {
+  $('nav').innerHTML = groups().map(g => '<div class="gt">' + esc(g.t) + '</div>' + g.list.map(a =>
+    '<button class="item" type="button" data-id="' + a.id + '"><span class="e">' + a.icon + '</span>' + esc(a.name) + (a.newTab ? '<span class="ext" title="Opens in a new tab">↗</span>' : '') + '</button>').join('')).join('');
+  $('tiles').innerHTML = groups().map(g => '<h3>' + esc(g.t) + '</h3><div class="tiles">' + g.list.map(a =>
+    '<button class="tile" type="button" data-id="' + a.id + '"><span class="e">' + a.icon + '</span><span><b>' + esc(a.name) + '</b><span>' + esc(a.desc) + '</span></span></button>').join('') + '</div>').join('');
+}
+
+function note(html) { const n = $('note'); n.innerHTML = html || ''; n.classList.toggle('on', !!html); }
+
+function show(id, push) {
+  const a = APPS.find(x => x.id === id);
+  document.body.classList.remove('open'); note('');
+  if (!a) return home(push);
+  if (a.newTab) { window.open(a.url, '_blank', 'noopener'); return; }
+  current = a;
+  if (push !== false) history.replaceState(null, '', '#' + a.id);
+  document.querySelectorAll('.item').forEach(b => b.classList.toggle('on', b.dataset.id === id));
+  $('title').textContent = a.name; $('home').hidden = true; $('reload').hidden = false; $('newtab').hidden = false;
+  Object.values(frames).forEach(f => f.classList.remove('on'));
+  let f = frames[id];
+  if (!f) {
+    f = frames[id] = document.createElement('iframe');
+    f.title = a.name; f.allow = 'camera; clipboard-write; fullscreen'; f.referrerPolicy = 'strict-origin-when-cross-origin';
+    f.addEventListener('load', () => { clearTimeout(timer); $('loading').classList.remove('on'); });
+    $('stage').appendChild(f);
+    start(f, a);
+  }
+  f.classList.add('on');
+}
+
+function start(f, a) {
+  if (a.url.includes('YOUR-')) { note('This app has no address yet. Open index.html and replace the YOUR-… address for “' + esc(a.name) + '”.'); return; }
+  const l = $('loading'); l.classList.remove('on'); void l.offsetWidth; l.classList.add('on');
+  f.src = a.url;
+  clearTimeout(timer);
+  timer = setTimeout(() => note('Still loading “' + esc(a.name) + '”. If it stays blank, <button class="ib" type="button" onclick="openTab()">Open in new tab</button>'), 9000);
+}
+
+function home(push) {
+  current = null; document.body.classList.remove('open'); note('');
+  if (push !== false) history.replaceState(null, '', location.pathname + location.search);
+  document.querySelectorAll('.item').forEach(b => b.classList.remove('on'));
+  Object.values(frames).forEach(f => f.classList.remove('on'));
+  $('title').textContent = 'Home'; $('home').hidden = false; $('reload').hidden = true; $('newtab').hidden = true; $('loading').classList.remove('on');
+}
+function openTab() { if (current) window.open(current.url, '_blank', 'noopener'); }
+
+build();
+window.addEventListener('storage', e => { if (e.key === 'tecSession') { build(); document.querySelectorAll('.item').forEach(b => b.classList.toggle('on', !!current && b.dataset.id === current.id)); } });
+document.addEventListener('click', e => { const b = e.target.closest('[data-id]'); if (b) show(b.dataset.id); });
+$('homeBtn').onclick = () => home();
+$('burger').onclick = () => document.body.classList.add('open');
+$('scrim').onclick = () => document.body.classList.remove('open');
+$('newtab').onclick = openTab;
+$('reload').onclick = () => { if (!current) return; const f = frames[current.id]; if (f) start(f, current); };
+document.addEventListener('keydown', e => { if (e.key === 'Escape') document.body.classList.remove('open'); });
+window.addEventListener('hashchange', () => { const id = location.hash.slice(1); id ? show(id, false) : home(false); });
+if (location.hash.length > 1) show(location.hash.slice(1), false);
+</script>
+</body>
+</html>

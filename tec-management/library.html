@@ -1,0 +1,146 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TEC Library Desk</title><meta name="theme-color" content="#7d0040"><link rel="icon" href="icon-192.png">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#fbf1f6;color:#26121c;font-family:'Nunito Sans',Arial,sans-serif;font-size:14px}
+header{background:#7d0040;color:#fff;padding:12px 16px}header h1{margin:0;font-size:20px}header p{margin:2px 0 0;font-size:12px;opacity:.85}header a{color:#fff}
+.wrap{max-width:1200px;margin:0 auto;padding:12px}.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}
+.tabs{display:flex;gap:6px;flex-wrap:wrap}.tab{padding:9px 14px;border:1px solid #d9b9ca;background:#fff;border-radius:20px;font-weight:800;color:#7d0040;cursor:pointer}.tab.on{background:#bb005c;color:#fff;border-color:#bb005c}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin:10px 0}.card{background:#fff;border:1px solid #ecd5e1;border-radius:12px;padding:10px 12px}.card b{display:block;font-size:26px;color:#7d0040}.card span{font-size:12px;color:#7a6571}.card.red b{color:#c0002f}.card.out b{color:#d9650a}.card.in b{color:#168a3c}
+.box{background:#fff;border:1px solid #ecd5e1;border-radius:14px;padding:14px;margin-top:10px}
+input,select,textarea{width:100%;padding:10px;border:1px solid #d9b9ca;border-radius:8px;font:inherit;background:#fff}label{display:block;font-size:12px;font-weight:800;color:#7a6571;margin:8px 0 3px}
+button.b{padding:10px 14px;border-radius:8px;border:1px solid #bb005c;background:#bb005c;color:#fff;font-weight:800;cursor:pointer;font:inherit;font-weight:800}button.b.alt{background:#fff;color:#7d0040}button.b.sm{padding:5px 9px;font-size:12px}button.b:disabled{opacity:.6}
+#scan{font-size:20px;padding:14px}
+.opts{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:12px}.opt{padding:16px 6px;border:2px solid #d9b9ca;background:#fff;border-radius:12px;font:inherit;font-weight:800;font-size:16px;color:#7d0040;cursor:pointer}.opt.on{background:#bb005c;color:#fff;border-color:#bb005c}.opt small{display:block;font-weight:600;font-size:11px;opacity:.8}
+.sinfo{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:6px 14px}.sinfo div span{display:block;font-size:11px;color:#7a6571;font-weight:800}.sinfo div{font-weight:700}
+.badge{display:inline-block;padding:3px 9px;border-radius:12px;font-weight:800;font-size:12px}.b-out{background:#ffe8d2;color:#b24d00}.b-in{background:#d7f5df;color:#0f6b2d}.b-blk{background:#c0002f;color:#fff}.b-rd{background:#e8e3ff;color:#4a35b0}.b-no{background:#eee;color:#666}.b-rt{background:#dff0ff;color:#0b4f8a}
+.msg{padding:10px;border-radius:8px;margin:8px 0;background:#f8e4ef}.msg.err{background:#ffd9df;color:#a40027;font-weight:700}.msg.ok{background:#d7f5df;color:#0f6b2d;font-weight:700}.small{font-size:12px;color:#7a6571}
+.tablewrap{overflow:auto;max-height:66vh;background:#fff;border:1px solid #ecd5e1;border-radius:12px;margin-top:10px}table{border-collapse:collapse;width:100%}th,td{padding:8px 9px;border-bottom:1px solid #f1e3ea;text-align:left;white-space:nowrap;vertical-align:top}th{position:sticky;top:0;background:#7d0040;color:#fff;font-size:12px}td.w{white-space:normal;min-width:160px}
+.filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;background:#fff;border:1px solid #ecd5e1;border-radius:12px;padding:10px}
+.loan{display:flex;gap:10px;align-items:flex-start;padding:8px;border:1px solid #f1e3ea;border-radius:8px;margin-top:6px}.loan input{width:auto;margin-top:3px}.brow{display:grid;grid-template-columns:2fr 1fr;gap:8px;margin-top:6px}
+@media(max-width:560px){.opts{grid-template-columns:1fr}}[hidden]{display:none!important}
+</style></head><body>
+<header><h1>📚 Library Desk</h1><p>Reader · Borrow · Return — student details, purpose, book taken and returned · <a href="./" class="tec-home">⊞ Menu</a></p></header>
+<div class="wrap">
+  <div class="tabs" id="tabs"><button class="tab on" data-v="desk" id="deskTab">Desk</button><button class="tab" data-v="visits">Visits</button><button class="tab" data-v="loans">Books out / returned</button></div>
+
+  <div id="deskView">
+    <div class="cards" id="cards"></div>
+    <div class="box"><label for="scan">Scan ID card or type register number</label><div style="display:flex;gap:8px"><input id="scan" autocomplete="off" placeholder="Scan here…" autofocus><button class="b" id="go">Find</button></div><div id="sMsg"></div></div>
+    <div id="student" hidden>
+      <div class="box"><div class="sinfo" id="sinfo"></div><div id="inBox"></div><div id="loanBox"></div>
+        <div class="opts"><button class="opt" data-a="READ">📖 Reader<small>came to read / study</small></button><button class="opt" data-a="BORROW">📕 Borrow<small>take books</small></button><button class="opt" data-a="RETURN">🔁 Return<small>give back books</small></button></div></div>
+      <div class="box" id="form" hidden></div>
+    </div>
+    <div class="box"><b>Inside the library now</b><div id="insideList" class="small" style="margin-top:6px"></div></div>
+  </div>
+
+  <div id="listView" hidden>
+    <div class="filters" id="filters">
+      <div><label>Status</label><select id="fStatus"></select></div>
+      <div><label>Student type</label><select id="fType"><option value="">All</option><option value="HOSTEL">Hostel</option><option value="DAY_SCHOLAR">Day scholar</option></select></div>
+      <div><label>Department</label><select id="fDept"><option value="">All</option></select></div>
+      <div><label>Year</label><select id="fYear"><option value="">All</option></select></div>
+      <div><label>Search</label><input id="fQ" placeholder="Name, reg no, book"></div>
+      <div><label>From</label><input type="date" id="fFrom"></div><div><label>To</label><input type="date" id="fTo"></div>
+    </div>
+    <div class="bar"><span class="small" id="count"></span><span style="flex:1"></span><button class="b alt" id="csv">⬇ CSV</button></div>
+    <div class="tablewrap"><table><thead id="thead"></thead><tbody id="tbody"></tbody></table></div>
+  </div>
+</div>
+<script src="supabase-config.js"></script><script src="supabase-api.js"></script><script src="auth.js" data-role="library"></script>
+<script>
+const $ = id => document.getElementById(id), call = (a, x = {}) => TEC_SUPABASE_API(Object.assign({ action: a }, x));
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = v => v ? new Date(v).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: true }) : '';
+const fmtD = v => v ? new Date(v).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric' }) : '';
+const mins = (a, b) => { const m = Math.max(0, Math.round((new Date(b || Date.now()) - new Date(a)) / 60000)); return m >= 60 ? Math.floor(m / 60) + ' h ' + (m % 60) + ' m' : m + ' m'; };
+const ACT = { READ: ['b-rd', '📖 Reader'], BORROW: ['b-out', '📕 Borrow'], RETURN: ['b-rt', '🔁 Return'] };
+const PURPOSE = { READ: ['Reading', 'Self study', 'Reference books', 'Newspaper / magazine', 'Project / research', 'Exam preparation', 'Other'], BORROW: ['Course / syllabus book', 'Project / research', 'Competitive exam', 'General reading', 'Other'], RETURN: ['Returning books'] };
+const WRITE = ['librarian', 'admin'].includes(TEC_AUTH.role());
+let S = null, act = null, view = WRITE ? 'desk' : 'visits', LIST = [], busy = false;
+const istToday = (add = 0) => new Date(Date.now() + 5.5 * 3600e3 + add * 86400e3).toISOString().slice(0, 10);
+
+/* ---------- tabs ---------- */
+if (!WRITE) $('deskTab').hidden = true;
+$('tabs').onclick = e => { const b = e.target.closest('[data-v]'); if (b) setView(b.dataset.v); };
+function setView(v) {
+  view = v; [...$('tabs').children].forEach(x => x.classList.toggle('on', x.dataset.v === v));
+  $('deskView').hidden = v !== 'desk'; $('listView').hidden = v === 'desk';
+  if (v === 'visits') $('fStatus').innerHTML = '<option value="">All</option><option value="READ">Reader</option><option value="BORROW">Borrow</option><option value="RETURN">Return</option>';
+  if (v === 'loans') $('fStatus').innerHTML = '<option value="">All</option><option value="OUT">Books out</option><option value="OVERDUE">Overdue</option><option value="RETURNED">Returned</option>';
+  v === 'desk' ? (loadDesk(), $('scan').focus()) : loadList();
+}
+
+/* ---------- desk ---------- */
+async function loadDesk() {
+  const r = await call('libOverview'); if (!r.ok) { $('cards').innerHTML = `<div class="msg err">${esc(r.message)}</div>`; return; }
+  const C = (n, l, c) => `<div class="card ${c}"><b>${n}</b><span>${l}</span></div>`;
+  $('cards').innerHTML = C(r.inside.length, 'Inside now', 'in') + C(r.readersToday, 'Readers today', '') + C(r.borrowedToday, 'Borrow visits today', 'out') + C(r.returnedToday, 'Return visits today', '') + C(r.booksOut, 'Books out', 'out') + C(r.overdue, 'Overdue books', 'red');
+  $('insideList').innerHTML = r.inside.length ? r.inside.map(v => `<div style="display:flex;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid #f6ecf1"><span><b>${esc(v.name)}</b> (${esc(v.reg)}) · ${esc(v.dept)} ${esc(v.year)} · ${esc(v.purpose)} · since ${fmt(v.entryAt)}</span><button class="b alt sm" data-co="${esc(v.id)}">Check out</button></div>`).join('') : 'Nobody is inside right now.';
+}
+$('insideList').onclick = async e => { const b = e.target.closest('[data-co]'); if (!b) return; b.disabled = true; await call('libCheckout', { visitId: b.dataset.co }); loadDesk(); if (S) lookup(S.student.reg); };
+$('go').onclick = () => lookup($('scan').value.trim());
+$('scan').onkeydown = e => { if (e.key === 'Enter') lookup($('scan').value.trim()); };
+async function lookup(code) {
+  if (!code) return; $('sMsg').innerHTML = '<div class="msg">Searching…</div>'; $('form').hidden = true; act = null;
+  const r = await call('libLookup', { code });
+  if (!r.ok || !r.found) { S = null; $('student').hidden = true; $('sMsg').innerHTML = `<div class="msg err">${esc(r.message || 'Student not found.')}</div>`; $('scan').select(); return; }
+  S = r; $('sMsg').innerHTML = ''; $('student').hidden = false; renderStudent();
+}
+function renderStudent() {
+  const s = S.student, od = S.loans.filter(l => l.daysLate > 0).length;
+  $('sinfo').innerHTML = [['Name', s.name], ['Register no', s.reg], ['Department', s.dept], ['Year', s.year], ['Student type', s.type === 'HOSTEL' ? 'Hostel' : 'Day scholar'], ['Institution', s.inst], ['Card', s.status]].map(x => `<div><span>${x[0]}</span>${esc(x[1])}</div>`).join('');
+  $('inBox').innerHTML = S.inside ? `<div class="msg ok">📖 Inside the library since ${fmt(S.inside.entry_at)} (${mins(S.inside.entry_at)}) — ${esc(S.inside.purpose || '')} <button class="b alt sm" id="coBtn">Check out</button></div>` : '';
+  $('loanBox').innerHTML = S.loans.length ? `<div style="margin-top:10px"><b>Books with this student (${S.loans.length})${od ? ' · <span style="color:#c0002f">' + od + ' overdue</span>' : ''}</b>` + S.loans.map(l => `<div class="loan"><div><b>${esc(l.title)}</b> ${l.accession ? '<span class="small">#' + esc(l.accession) + '</span>' : ''}<br><span class="small">Taken ${fmt(l.borrowedAt)} · Due ${fmtD(l.dueAt)}</span></div>${l.daysLate ? `<span class="badge b-blk">${l.daysLate} day(s) late</span>` : '<span class="badge b-in">On time</span>'}</div>`).join('') + '</div>' : '<div class="small" style="margin-top:8px">No books currently borrowed.</div>';
+  if ($('coBtn')) $('coBtn').onclick = async () => { await call('libCheckout', { visitId: S.inside.id }); loadDesk(); lookup(s.reg); };
+  [...document.querySelectorAll('.opt')].forEach(b => { b.classList.remove('on'); b.hidden = !WRITE; });
+}
+document.querySelector('.opts').onclick = e => { const b = e.target.closest('[data-a]'); if (!b) return; act = b.dataset.a; [...document.querySelectorAll('.opt')].forEach(x => x.classList.toggle('on', x === b)); renderForm(); };
+const opts = a => PURPOSE[a].map(p => `<option>${esc(p)}</option>`).join('');
+function bookRow() { return '<div class="brow"><input class="bt" maxlength="150" placeholder="Book title"><input class="ba" maxlength="40" placeholder="Accession no (optional)"></div>'; }
+function renderForm() {
+  const f = $('form'); f.hidden = false;
+  if (act === 'READ') f.innerHTML = `<b>📖 Reader entry</b><label>Purpose of visit</label><select id="fPurpose">${opts('READ')}</select><label>Section / seat (optional)</label><input id="fSection" maxlength="40" placeholder="e.g. Reading hall, Digital library"><div id="fMsg"></div><button class="b" id="save" style="margin-top:10px">Record entry</button>`;
+  else if (act === 'BORROW') f.innerHTML = `<b>📕 Issue books</b><label>Purpose</label><select id="fPurpose">${opts('BORROW')}</select><div id="books">${bookRow()}</div><button class="b alt sm" id="addBook" style="margin-top:6px">+ Add another book</button><label>Due date (for all these books)</label><input type="date" id="fDue" value="${istToday(14)}" min="${istToday()}"><div id="fMsg"></div><button class="b" id="save" style="margin-top:10px">Issue books</button>`;
+  else f.innerHTML = S.loans.length ? `<b>🔁 Return books</b><div>${S.loans.map(l => `<label class="loan" style="font-size:14px;color:inherit;font-weight:600"><input type="checkbox" class="rl" value="${esc(l.id)}"><div><b>${esc(l.title)}</b> ${l.accession ? '#' + esc(l.accession) : ''}<br><span class="small">Taken ${fmt(l.borrowedAt)} · Due ${fmtD(l.dueAt)}${l.daysLate ? ' · <b style="color:#c0002f">' + l.daysLate + ' day(s) late</b>' : ''}</span></div></label>`).join('')}</div><div style="display:grid;grid-template-columns:1fr 2fr;gap:8px"><div><label>Fine per late day (₹)</label><input type="number" id="fRate" min="0" max="100" value="0"></div><div><label>Remarks (condition etc.)</label><input id="fRem" maxlength="200"></div></div><div id="fMsg"></div><button class="b" id="save" style="margin-top:10px">Mark returned</button>` : '<div class="msg">This student has no borrowed books to return.</div>';
+  if ($('addBook')) $('addBook').onclick = () => { if (document.querySelectorAll('.brow').length < 5) $('books').insertAdjacentHTML('beforeend', bookRow()); };
+  if ($('save')) $('save').onclick = save;
+}
+async function save() {
+  const body = { code: S.student.barcode, activity: act, purpose: $('fPurpose') ? $('fPurpose').value : 'Returning books', section: $('fSection') ? $('fSection').value : '' };
+  if (act === 'BORROW') { body.dueDate = $('fDue').value; body.books = [...document.querySelectorAll('.brow')].map(r => ({ title: r.querySelector('.bt').value, accession: r.querySelector('.ba').value })).filter(b => b.title.trim()); }
+  if (act === 'RETURN') { body.loanIds = [...document.querySelectorAll('.rl:checked')].map(x => x.value); body.finePerDay = Number($('fRate').value || 0); body.remarks = $('fRem').value; }
+  $('save').disabled = true; const r = await call('libVisit', body);
+  if (!r.ok) { $('save').disabled = false; $('fMsg').innerHTML = `<div class="msg err">${esc(r.message)}</div>`; return; }
+  const reg = S.student.reg; $('sMsg').innerHTML = `<div class="msg ok">✅ ${esc(S.student.name)}: ${esc(r.message)}</div>`; $('form').hidden = true; act = null; loadDesk(); const r2 = await call('libLookup', { code: reg }); if (r2.ok && r2.found) { S = r2; renderStudent(); } $('scan').value = ''; $('scan').focus();
+}
+
+/* ---------- lists ---------- */
+function fillOpts(id, vals) { const el = $(id), cur = el.value, set = new Set([...[...el.options].map(o => o.value).filter(Boolean), ...vals.filter(Boolean)]); el.innerHTML = '<option value="">All</option>' + [...set].sort().map(v => `<option>${esc(v)}</option>`).join(''); el.value = cur; }
+async function loadList() {
+  const f = { studentType: $('fType').value, dept: $('fDept').value, year: $('fYear').value, q: $('fQ').value.trim(), fromDate: $('fFrom').value, toDate: $('fTo').value };
+  const r = view === 'visits' ? await call('libVisits', Object.assign(f, { activity: $('fStatus').value })) : await call('libLoans', Object.assign(f, { status: $('fStatus').value }));
+  if (!r.ok) { $('tbody').innerHTML = `<tr><td class="small">${esc(r.message)}</td></tr>`; return; }
+  LIST = r.visits || r.loans; fillOpts('fDept', LIST.map(x => x.dept)); fillOpts('fYear', LIST.map(x => x.year)); renderList();
+}
+const who = x => `<td><b>${esc(x.name)}</b><br><span class="small">${esc(x.reg)} · ${x.studentType === 'HOSTEL' ? 'Hostel' : 'Day scholar'}</span></td><td>${esc(x.dept)}<br><span class="small">${esc(x.year)}</span></td>`;
+function renderList() {
+  let head, rows;
+  if (view === 'visits') {
+    head = ['Student', 'Dept / Year', 'Came for', 'Purpose', 'Time in', 'Time out / stay', 'Books', 'Recorded by'];
+    rows = LIST.map(v => `<tr>${who(v)}<td><span class="badge ${ACT[v.activity][0]}">${ACT[v.activity][1]}</span></td><td class="w">${esc(v.purpose)}${v.section ? '<br><span class="small">' + esc(v.section) + '</span>' : ''}</td><td>${fmt(v.entryAt)}</td><td>${v.activity === 'READ' ? (v.exitAt ? fmt(v.exitAt) + '<br><span class="small">' + mins(v.entryAt, v.exitAt) + '</span>' : '<span class="badge b-in">Inside</span>') : '—'}</td><td>${v.books || ''}</td><td>${esc(v.by)}</td></tr>`).join('');
+  } else {
+    head = ['Student', 'Dept / Year', 'Book', 'Taken on', 'Due date', 'Returned on', 'Late', 'Fine ₹', 'Status'];
+    rows = LIST.map(l => `<tr>${who(l)}<td class="w"><b>${esc(l.title)}</b>${l.accession ? '<br><span class="small">#' + esc(l.accession) + '</span>' : ''}</td><td>${fmt(l.borrowedAt)}</td><td>${fmtD(l.dueAt)}</td><td>${l.returnedAt ? fmt(l.returnedAt) : '—'}</td><td>${l.daysLate ? l.daysLate + ' d' : ''}</td><td>${l.fine || ''}</td><td><span class="badge ${l.status === 'RETURNED' ? 'b-rt' : l.daysLate ? 'b-blk' : 'b-out'}">${l.status === 'RETURNED' ? 'Returned' : l.daysLate ? 'OVERDUE' : 'Out'}</span></td></tr>`).join('');
+  }
+  $('thead').innerHTML = '<tr>' + head.map(h => `<th>${h}</th>`).join('') + '</tr>'; $('tbody').innerHTML = rows || `<tr><td colspan="${head.length}" class="small" style="padding:20px">Nothing to show.</td></tr>`; $('count').textContent = LIST.length + ' records';
+}
+['fStatus', 'fType', 'fDept', 'fYear', 'fFrom', 'fTo'].forEach(i => $(i).onchange = loadList);
+let qt; $('fQ').oninput = () => { clearTimeout(qt); qt = setTimeout(loadList, 350); };
+$('csv').onclick = () => {
+  const cell = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+  const L = view === 'visits' ? [['Register', 'Name', 'Student type', 'Dept', 'Year', 'Came for', 'Purpose', 'Section', 'Time in', 'Time out', 'Books', 'Recorded by']].concat(LIST.map(v => [v.reg, v.name, v.studentType, v.dept, v.year, v.activity, v.purpose, v.section, fmt(v.entryAt), fmt(v.exitAt), v.books, v.by]))
+    : [['Register', 'Name', 'Student type', 'Dept', 'Year', 'Book', 'Accession', 'Taken on', 'Due', 'Returned on', 'Days late', 'Fine', 'Status']].concat(LIST.map(l => [l.reg, l.name, l.studentType, l.dept, l.year, l.title, l.accession, fmt(l.borrowedAt), fmtD(l.dueAt), fmt(l.returnedAt), l.daysLate, l.fine, l.status]));
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\uFEFF' + L.map(l => l.map(cell).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' })); a.download = 'library-' + view + '.csv'; a.click();
+};
+if (TEC_AUTH.ok()) { WRITE ? setView('desk') : setView('visits'); }
+</script><script>if(window.top!==window)document.querySelectorAll("a.tec-home").forEach(function(a){a.remove()})</script></body></html>

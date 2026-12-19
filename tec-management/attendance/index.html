@@ -1,0 +1,159 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TEC Attendance</title><meta name="theme-color" content="#7d0040"><link rel="icon" href="icon-192.png">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#fbf1f6;color:#26121c;font-family:'Nunito Sans',Arial,sans-serif;font-size:14px}
+header{background:#7d0040;color:#fff;padding:12px 16px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}header h1{margin:0;font-size:20px;flex:1}header small{opacity:.88;display:block;font-size:12px;font-weight:400}
+header button{background:#fff;color:#7d0040;border:0;border-radius:16px;padding:6px 12px;font-weight:800;cursor:pointer}
+.wrap{max-width:1200px;margin:0 auto;padding:12px}
+.tabs{display:flex;gap:6px;margin-bottom:8px}.tab{padding:9px 16px;border:1px solid #d9b9ca;background:#fff;border-radius:20px;font-weight:800;color:#7d0040;cursor:pointer}.tab.on{background:#bb005c;color:#fff;border-color:#bb005c}
+.filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;background:#fff;border:1px solid #ecd5e1;border-radius:12px;padding:10px}
+label{display:block;font-size:12px;font-weight:800;color:#7a6571;margin:0 0 3px}input,select{width:100%;padding:10px;border:1px solid #d9b9ca;border-radius:8px;font:inherit;background:#fff}
+button.b{padding:10px 14px;border-radius:8px;border:1px solid #bb005c;background:#bb005c;color:#fff;font:inherit;font-weight:800;cursor:pointer}button.b.alt{background:#fff;color:#7d0040}button.b:disabled{opacity:.5}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}.small{font-size:12px;color:#7a6571}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px;margin:10px 0}.card{background:#fff;border:1px solid #ecd5e1;border-radius:12px;padding:8px 12px}.card b{display:block;font-size:22px;color:#7d0040}.card span{font-size:12px;color:#7a6571;font-weight:700}
+.list{display:grid;gap:8px}.st{background:#fff;border:1px solid #ecd5e1;border-radius:12px;padding:10px 12px;display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center}.st.P{border-left:6px solid #1a9a45}.st.A{border-left:6px solid #c0002f}.st.OD{border-left:6px solid #4a35b0}
+.st .nm{font-weight:800;font-size:15px}.st .meta{margin-top:3px}
+.seg{display:flex;gap:6px}.seg button{min-width:52px;padding:11px 8px;border:2px solid #d9b9ca;background:#fff;border-radius:10px;font:inherit;font-weight:900;font-size:15px;color:#5c4452;cursor:pointer}
+.seg button.P.on{background:#1a9a45;border-color:#1a9a45;color:#fff}.seg button.A.on{background:#c0002f;border-color:#c0002f;color:#fff}.seg button.OD.on{background:#4a35b0;border-color:#4a35b0;color:#fff}
+.badge{display:inline-block;padding:2px 8px;border-radius:12px;font-weight:800;font-size:12px;margin-right:4px}
+.l-none{background:#f1e3ea;color:#5c4452}.l-YELLOW{background:#ffe66d;color:#5a4500}.l-ORANGE{background:#ffb066;color:#6b2f00}.l-RED{background:#c0002f;color:#fff}
+.b-in{background:#d7f5df;color:#0f6b2d}.b-no{background:#eee;color:#666}.b-lv{background:#e8e3ff;color:#4a35b0}.b-flag{background:#ffd9df;color:#a40027}.b-late{background:#ffb066;color:#6b2f00}.b-sus{background:#c0002f;color:#fff}
+.msg{padding:10px;border-radius:8px;margin:8px 0;background:#f8e4ef}.msg.err{background:#ffd9df;color:#a40027;font-weight:700}.msg.ok{background:#d7f5df;color:#0f6b2d;font-weight:700}
+.savebar{position:sticky;bottom:0;background:#fbf1f6;padding:10px 0;display:flex;gap:8px;align-items:center;flex-wrap:wrap;border-top:1px solid #ecd5e1}
+.tablewrap{overflow:auto;max-height:66vh;background:#fff;border:1px solid #ecd5e1;border-radius:12px}table{border-collapse:collapse;width:100%}th,td{padding:8px 9px;border-bottom:1px solid #f1e3ea;text-align:left;white-space:nowrap}th{position:sticky;top:0;background:#7d0040;color:#fff;font-size:12px}
+#login{max-width:380px;margin:8vh auto;background:#fff;border-radius:16px;padding:22px 20px;box-shadow:0 10px 40px rgba(125,0,64,.2)}#login h2{margin:0 0 4px;color:#7d0040}
+[hidden]{display:none!important}@media(max-width:560px){.st{grid-template-columns:1fr}.seg button{flex:1}}
+</style></head><body>
+<div id="login" hidden><h2>🔐 Attendance login</h2><p class="small">Thangavelu Engineering College · use your staff username</p>
+  <label>Username</label><input id="lu" autocomplete="username" autocapitalize="none"><label style="margin-top:10px">Password</label><input id="lp" type="password" autocomplete="current-password">
+  <button class="b" id="lgo" style="width:100%;margin-top:14px">Login</button><div id="lmsg" class="small" style="margin-top:10px"></div></div>
+<div id="app" hidden>
+<header><h1>📋 Attendance<small id="who"></small></h1><button id="out">Logout</button></header>
+<div class="wrap">
+  <div class="tabs"><button class="tab on" data-v="mark">Mark attendance</button><button class="tab" data-v="report">Report</button></div>
+  <div class="filters">
+    <div><label>College</label><select id="fInst"><option value="">All colleges</option></select></div>
+    <div><label>Department</label><select id="fDept"><option value="">Choose</option></select></div>
+    <div><label>Year</label><select id="fYear"><option value="">Choose</option></select></div>
+    <div id="dBox"><label>Date</label><input type="date" id="fDate"></div>
+    <div id="pBox"><label>Hour / period</label><select id="fPeriod"></select></div>
+    <div id="rFrom" hidden><label>From</label><input type="date" id="fFrom"></div><div id="rTo" hidden><label>To</label><input type="date" id="fTo"></div>
+  </div>
+  <div class="bar"><button class="b" id="load">Show students</button><button class="b alt" id="mine" hidden>My class</button><span class="small" id="info"></span></div>
+  <div id="msg"></div>
+  <div id="markView">
+    <div class="cards" id="cards"></div>
+    <div class="bar" id="quick" hidden><button class="b alt" id="allP">✔ Mark all present</button><button class="b alt" id="gateP">Present = came through gate, rest absent</button><button class="b alt" id="clr">Clear</button></div>
+    <div class="list" id="list"></div>
+    <div class="savebar" id="savebar" hidden><button class="b" id="save">💾 Save attendance</button><span class="small" id="cnt"></span></div>
+  </div>
+  <div id="reportView" hidden><div class="bar"><button class="b alt" id="csv">⬇ CSV</button></div><div class="tablewrap"><table><thead><tr><th>Reg no</th><th>Name</th><th>Dept</th><th>Year</th><th>Late</th><th>Present</th><th>Absent</th><th>OD</th><th>Attendance %</th><th>Notes</th></tr></thead><tbody id="rbody"></tbody></table></div></div>
+</div></div>
+<script src="config.js"></script><script src="api.js"></script>
+<script>
+const $ = id => document.getElementById(id), call = (a, x = {}) => ATT.api(Object.assign({ action: a }, x));
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const f12 = t => { if (!t) return ''; const [h, m] = t.split(':').map(Number); return ((h % 12) || 12) + ':' + String(m).padStart(2, '0') + (h >= 12 ? ' PM' : ' AM'); };
+const norm = s => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
+let META = null, ROWS = [], VIEW = 'mark', DIRTY = false;
+const ist = (add = 0) => new Date(Date.now() + 5.5 * 3600e3 + add * 86400e3).toISOString().slice(0, 10);
+
+/* ---------- login ---------- */
+function boot() {
+  const s = ATT.load();
+  if (!s) { $('login').hidden = false; $('app').hidden = true; return; }
+  $('login').hidden = true; $('app').hidden = false; init();
+}
+$('lgo').onclick = async () => {
+  $('lgo').disabled = true; $('lmsg').textContent = 'Checking…';
+  const r = await ATT.api({ action: 'login', username: $('lu').value.trim(), password: $('lp').value });
+  $('lgo').disabled = false;
+  if (!r || !r.ok) { $('lmsg').textContent = (r && r.message) || 'Login failed.'; return; }
+  if (!['admin', 'principal', 'official'].includes(r.role)) { $('lmsg').textContent = 'This login cannot open the attendance dashboard.'; return; }
+  ATT.save({ token: r.token, role: r.role, name: r.name, exp: r.expiresAt }); boot();
+};
+$('lp').onkeydown = e => { if (e.key === 'Enter') $('lgo').click(); };
+$('out').onclick = () => { ATT.clear(); location.reload(); };
+
+/* ---------- setup ---------- */
+function fill(sel, arr, first) { sel.innerHTML = '<option value="">' + first + '</option>' + arr.map(v => '<option>' + esc(v) + '</option>').join(''); }
+function pick(sel, want) { const o = [...sel.options].find(o => o.value && norm(o.value) === norm(want)); sel.value = o ? o.value : ''; return !!o; }
+async function init() {
+  const r = await call('dashMeta'); if (!r || !r.ok) { $('msg').innerHTML = '<div class="msg err">' + esc((r && r.message) || 'Could not load.') + '</div>'; return; }
+  META = r; const m = r.me;
+  $('who').textContent = m.name + (m.position ? ' · ' + ({ CLASS_INCHARGE: 'Class incharge', HOD: 'HOD', OTHER: 'Authority' }[m.position] || m.position) + ' ' + [m.dept, m.year].filter(Boolean).join(' ') : ' · ' + m.role) + (m.canMark ? '' : ' · view only');
+  fill($('fInst'), r.institutions, 'All colleges'); fill($('fDept'), r.departments, 'Choose'); fill($('fYear'), r.years, 'Choose');
+  $('fPeriod').innerHTML = Array.from({ length: 8 }, (_, i) => '<option value="' + (i + 1) + '">Hour ' + (i + 1) + '</option>').join('');
+  $('fDate').value = r.today; $('fDate').max = r.today; $('fTo').value = r.today; $('fFrom').value = r.today.slice(0, 8) + '01';
+  if (m.position === 'CLASS_INCHARGE' || m.position === 'HOD') { $('mine').hidden = false; $('mine').textContent = m.position === 'HOD' ? 'My department' : 'My class'; mine(); load(); }
+}
+function mine() { const m = META.me; pick($('fDept'), m.dept); if (m.position === 'CLASS_INCHARGE') pick($('fYear'), m.year); }
+$('mine').onclick = () => { mine(); load(); };
+document.querySelectorAll('.tab').forEach(t => t.onclick = () => {
+  VIEW = t.dataset.v; document.querySelectorAll('.tab').forEach(x => x.classList.toggle('on', x === t));
+  $('markView').hidden = VIEW !== 'mark'; $('reportView').hidden = VIEW !== 'report';
+  ['dBox', 'pBox'].forEach(id => $(id).hidden = VIEW !== 'mark'); ['rFrom', 'rTo'].forEach(id => $(id).hidden = VIEW !== 'report');
+  $('load').textContent = VIEW === 'mark' ? 'Show students' : 'Show report'; ROWS = []; $('list').innerHTML = ''; $('rbody').innerHTML = ''; $('cards').innerHTML = ''; $('savebar').hidden = true; $('quick').hidden = true; $('info').textContent = '';
+});
+
+/* ---------- mark ---------- */
+const lateBadge = l => l.count ? '<span class="badge ' + (l.band === 'NONE' ? 'l-none' : 'l-' + l.band) + '">' + l.count + (l.band === 'NONE' ? ' late' : ' late') + '</span>' : '';
+async function load() {
+  const dept = $('fDept').value, year = $('fYear').value;
+  if (!dept || !year) { $('msg').innerHTML = '<div class="msg err">Choose department and year.</div>'; return; }
+  if (DIRTY && VIEW === 'mark' && !confirm('You have unsaved marks. Load again and lose them?')) return;
+  $('load').disabled = true; $('msg').innerHTML = '<div class="msg">Loading…</div>';
+  const base = { institution: $('fInst').value, dept, year };
+  const r = VIEW === 'mark' ? await call('attClass', Object.assign(base, { date: $('fDate').value, period: Number($('fPeriod').value) }))
+    : await call('dashStudents', Object.assign(base, { fromDate: $('fFrom').value, toDate: $('fTo').value }));
+  $('load').disabled = false;
+  if (!r || !r.ok) { $('msg').innerHTML = '<div class="msg err">' + esc((r && r.message) || 'Could not load.') + '</div>'; return; }
+  $('msg').innerHTML = ''; ROWS = r.students; DIRTY = false;
+  if (VIEW === 'mark') {
+    ROWS.forEach(s => s.cur = s.mark || '');
+    $('info').textContent = r.lastMarkedBy ? 'Last saved by ' + r.lastMarkedBy.name + ' · ' + new Date(r.lastMarkedBy.at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'Not marked yet for this hour';
+    renderMark(r);
+  } else renderReport(r);
+}
+function renderMark(r) {
+  const sm = r.summary, can = META.me.canMark;
+  $('cards').innerHTML = [['Students', sm.total], ['Came by gate', sm.cameToday], ['Late (this date)', sm.lateToday], ['On leave', sm.onLeaveToday], ['Leave / absent > 2 days', sm.longLeave]].map(c => '<div class="card"><b>' + c[1] + '</b><span>' + c[0] + '</span></div>').join('');
+  $('quick').hidden = !can; $('savebar').hidden = !can;
+  $('list').innerHTML = ROWS.map((s, i) => {
+    const gate = s.day.firstIn ? '<span class="badge b-in">Came ' + f12(s.day.firstIn) + '</span>' + (s.day.lateToday ? '<span class="badge b-late">Late</span>' : '') : (s.leaveToday ? '<span class="badge b-lv">On leave ' + esc(s.leaveToday.from) + ' to ' + esc(s.leaveToday.to) + '</span>' : '<span class="badge b-no">No gate scan</span>');
+    const fl = (s.rep && s.rep.suspended ? '<span class="badge b-sus">SUSPENDED</span>' : '') + s.flags.map(x => '<span class="badge b-flag">' + esc(x) + '</span>').join('');
+    return '<div class="st ' + s.cur + '" data-i="' + i + '"><div><div class="nm">' + esc(s.name) + ' <span class="small">' + esc(s.reg) + '</span></div><div class="meta">' + gate + lateBadge(s.late) + fl + '</div></div>' +
+      '<div class="seg">' + ['P', 'A', 'OD'].map(k => '<button class="' + k + (s.cur === k ? ' on' : '') + '" data-k="' + k + '"' + (can ? '' : ' disabled') + '>' + k + '</button>').join('') + '</div></div>';
+  }).join('') || '<div class="small">No students found.</div>';
+  [...$('list').querySelectorAll('.st')].forEach(el => el.querySelectorAll('button').forEach(b => b.onclick = () => { const s = ROWS[Number(el.dataset.i)]; s.cur = s.cur === b.dataset.k ? '' : b.dataset.k; DIRTY = true; paint(el, s); count(); }));
+  count();
+}
+function paint(el, s) { el.className = 'st ' + s.cur; el.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.k === s.cur)); }
+function count() { const p = ROWS.filter(s => s.cur === 'P').length, a = ROWS.filter(s => s.cur === 'A').length, o = ROWS.filter(s => s.cur === 'OD').length; $('cnt').textContent = 'Present ' + p + ' · Absent ' + a + ' · OD ' + o + ' · Not marked ' + (ROWS.length - p - a - o); }
+function setAll(fn) { ROWS.forEach(s => s.cur = fn(s)); DIRTY = true; [...$('list').querySelectorAll('.st')].forEach(el => paint(el, ROWS[Number(el.dataset.i)])); count(); }
+$('allP').onclick = () => setAll(() => 'P');
+$('gateP').onclick = () => setAll(s => s.day.firstIn ? 'P' : (s.leaveToday ? 'A' : 'A'));
+$('clr').onclick = () => setAll(() => '');
+$('save').onclick = async () => {
+  const un = ROWS.filter(s => !s.cur && !s.mark).length;
+  if (un && !confirm(un + ' student(s) are not marked. Save anyway?')) return;
+  $('save').disabled = true;
+  const r = await call('attSave', { date: $('fDate').value, period: Number($('fPeriod').value), marks: ROWS.filter(s => s.cur !== (s.mark || '')).map(s => ({ barcode: s.barcode, status: s.cur })) });
+  $('save').disabled = false;
+  if (!r || !r.ok) { $('msg').innerHTML = '<div class="msg err">' + esc((r && r.message) || 'Save failed.') + '</div>'; return; }
+  DIRTY = false; $('msg').innerHTML = '<div class="msg ok">Saved (' + (r.saved + r.cleared) + ' changes).</div>'; setTimeout(load, 400);
+};
+window.addEventListener('beforeunload', e => { if (DIRTY) { e.preventDefault(); e.returnValue = ''; } });
+
+/* ---------- report ---------- */
+function renderReport(r) {
+  $('info').textContent = ROWS.length + ' students';
+  $('rbody').innerHTML = ROWS.map(s => '<tr><td>' + esc(s.reg) + '</td><td><b>' + esc(s.name) + '</b></td><td>' + esc(s.dept) + '</td><td>' + esc(s.year) + '</td><td>' + (lateBadge(s.late) || '0') + '</td><td>' + s.att.present + '</td><td>' + s.att.absent + '</td><td>' + s.att.od + '</td><td>' + (s.att.total ? '<b>' + s.att.pct + '%</b>' : '<span class="small">not marked</span>') + '</td><td>' + s.flags.map(x => '<span class="badge b-flag">' + esc(x) + '</span>').join('') + '</td></tr>').join('');
+}
+$('csv').onclick = () => {
+  const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+  const lines = [['Register no', 'Name', 'Department', 'Year', 'Late count', 'Present', 'Absent', 'OD', 'Attendance %', 'Notes'].map(q).join(',')].concat(ROWS.map(s => [s.reg, s.name, s.dept, s.year, s.late.count, s.att.present, s.att.absent, s.att.od, s.att.pct == null ? '' : s.att.pct, s.flags.join('; ')].map(q).join(',')));
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv' })); a.download = 'attendance-report.csv'; a.click();
+};
+$('load').onclick = load;
+boot();
+</script></body></html>

@@ -1,0 +1,16 @@
+{
+  "cleanUrls": true,
+  "trailingSlash": false,
+  "redirects": [
+    {
+      "source": "/scan",
+      "destination": "/",
+      "permanent": false
+    },
+    {
+      "source": "/desk",
+      "destination": "/",
+      "permanent": false
+    }
+  ]
+}

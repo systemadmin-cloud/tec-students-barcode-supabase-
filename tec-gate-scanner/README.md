@@ -6,4 +6,3 @@ Only the barcode scanning page. Nothing else is inside this folder.
 * /scan and /desk redirect to the home page, so old bookmarks still work.
 
 Deploy: new Vercel project -> Root Directory = this folder (tec-gate-scanner). No build command.
-Vercel Root Directory must be exactly `tec-gate-scanner` (no leading/trailing slash or space).

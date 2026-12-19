@@ -24,7 +24,7 @@
 <script>
 const $ = TEC.$; let qr = null, running = false;
 TEC.mount({
-  onDone: () => { const i = $('barcode'); i.disabled = false; if (!document.querySelector('#settings :focus')) { i.focus({ preventScroll: true }); i.select(); } },
+  onDone: () => { const i = $('barcode'); i.disabled = false; if (!document.getElementById('tecLogin') && !document.querySelector('#settings :focus')) { i.focus({ preventScroll: true }); i.select(); } },
   onClear: () => { $('barcode').value = ''; }
 });
 $('barcode').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); TEC.submit(e.target.value); e.target.select(); } });
@@ -45,6 +45,10 @@ async function stopCam() { if (qr && running) { try { await qr.stop(); qr.clear(
 $('camBtn').onclick = () => running ? stopCam() : startCam();
 document.addEventListener('visibilitychange', () => { if (document.hidden) stopCam(); });
 /* USB scanners type into the box: keep it focused unless the person is using Settings or a button. */
-document.addEventListener('click', e => { if (!e.target.closest('#settings,#settingsToggle,button,a,select')) $('barcode').focus({ preventScroll: true }); });
+document.addEventListener('click', e => {
+  if (!window.TEC_AUTH.ok() || document.getElementById('tecLogin')) return;                     /* never steal focus from the login box */
+  if (e.target.closest('input,textarea,select,label,button,a,#settings,#settingsToggle')) return;  /* or from any field / button the person is using */
+  $('barcode').focus({ preventScroll: true });
+});
 window.addEventListener('load', () => { if (window.TEC_AUTH.ok() && window.TEC_API_URL && !window.TEC_API_URL.includes('YOUR-PROJECT')) startCam(); });
 </script></body></html>

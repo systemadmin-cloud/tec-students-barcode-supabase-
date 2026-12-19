@@ -45,7 +45,7 @@ textarea{width:100%;padding:9px;border:1px solid #d9b9ca;border-radius:8px;font:
   <p class="small">Late = first IN scan of the day after 8:30 AM (counted up to 3:00 PM). Attendance % is from the marks saved in the Attendance dashboard. A flag shows when a student has more than 2 days of leave, or is absent more than 2 marked days in a row.</p>
 </div>
 <div class="modalbg" id="mbg"><div class="modal" id="modal"></div></div>
-<script src="supabase-config.js"></script><script src="supabase-api.js"></script><script src="auth.js" data-role="dash"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js"></script><script src="supabase-config.js"></script><script src="supabase-api.js"></script><script src="auth.js" data-role="dash"></script>
 <script>
 const $ = id => document.getElementById(id), call = (a, x = {}) => TEC_SUPABASE_API(Object.assign({ action: a }, x));
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -151,36 +151,38 @@ $('reps').onclick = async () => {
   $('rcf').value = window.REPCAT || ''; $('rcf').onchange = () => { window.REPCAT = $('rcf').value; $('reps').onclick(); };
 };
 
-/* ---------- instant report: scan the ID, details appear, report straight away ---------- */
+/* ---------- instant report: scan the ID with the phone camera, or type the register number ---------- */
+let QR = null;
+function stopCam() { const q = QR; QR = null; if (q) { q.stop().then(() => q.clear()).catch(() => {}); } const r = $('iReader'); if (r) r.hidden = true; const b = $('iCam'); if (b) b.textContent = '📷 Scan with camera'; }
 function instant() {
-  PHOTO = ''; CUR = null; $('mbg').classList.add('open');
-  $('modal').innerHTML = '<div style="display:flex;gap:8px;align-items:center"><h2 style="flex:1">⚡ Instant report</h2><button class="b alt sm" onclick="stopCam();closeM()">✕ Close</button></div>' +
-    '<label>Scan the student ID barcode (or type the register number and press Enter)</label><div style="display:flex;gap:8px"><input id="iScan" autocomplete="off" placeholder="Scan here…" style="font-size:18px"><button class="b" id="iGo">Find</button><button class="b alt" id="iCam" hidden>📷</button></div>' +
-    '<video id="iVid" playsinline muted hidden style="width:100%;max-height:260px;border-radius:10px;margin-top:8px;background:#000"></video><div id="iMsg" class="small" style="margin-top:6px"></div><div id="iStu"></div><div id="repForm"></div>';
-  const go = async () => {
-    const code = $('iScan').value.trim(); if (!code) return; stopCam();
-    $('iMsg').textContent = 'Searching…'; $('iStu').innerHTML = ''; $('repForm').innerHTML = '';
-    const r = await call('dashFind', { code });
-    if (!r || !r.ok) { $('iMsg').innerHTML = '<span style="color:#a40027;font-weight:700">' + esc((r && r.message) || 'Not found.') + '</span>'; $('iScan').select(); return; }
-    const st = r.student; CUR = { s: { barcode: st.barcode }, st }; $('iMsg').textContent = ''; $('iScan').value = '';
-    $('iStu').innerHTML = '<div class="rp" style="background:#f7fbf8;border-color:#bfe3c9;margin-top:8px"><div class="h"><span style="font-size:17px">' + esc(st.name) + '</span><span class="small">' + esc(st.reg) + '</span>' + (r.reports ? '<span class="badge b-gr">🚩 ' + r.reports + ' earlier report' + (r.reports > 1 ? 's' : '') + '</span>' : '') + '</div>' +
-      '<div class="sinfo"><div><span>Department</span>' + esc(st.dept) + '</div><div><span>Year</span>' + esc(st.year) + '</div><div><span>College</span>' + esc(st.inst) + '</div><div><span>Hostel</span>' + esc(st.hostel) + '</div></div>' +
-      '<button class="b" onclick="reportForm()">🚩 Report student</button></div><div id="repBox"></div>';
-    reportForm();
-  };
-  $('iGo').onclick = go; $('iScan').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); go(); } };
-  if ('BarcodeDetector' in window && navigator.mediaDevices) { $('iCam').hidden = false; $('iCam').onclick = camScan; }
-  setTimeout(() => $('iScan').focus(), 50); window.INSTANT = true;
+  PHOTO = ''; CUR = null; window.INSTANT = true; $('mbg').classList.add('open');
+  $('modal').innerHTML = '<div style="display:flex;gap:8px;align-items:center"><h2 style="flex:1">⚡ Instant report</h2><button class="b alt sm" onclick="closeM()">✕ Close</button></div>' +
+    '<button class="b" id="iCam" style="width:100%;font-size:18px;padding:14px">📷 Scan with camera</button>' +
+    '<div id="iReader" hidden style="width:100%;margin-top:8px;border-radius:10px;overflow:hidden"></div>' +
+    '<div class="small" style="text-align:center;margin:10px 0 4px">— or type the register number —</div>' +
+    '<div style="display:flex;gap:8px"><input id="iScan" autocomplete="off" inputmode="text" placeholder="Register number" style="font-size:17px"><button class="b" id="iGo">Find</button></div>' +
+    '<div id="iMsg" class="small" style="margin-top:6px"></div><div id="iStu"></div><div id="repForm"></div>';
+  $('iCam').onclick = startCam; $('iGo').onclick = () => find($('iScan').value); $('iScan').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); find($('iScan').value); } };
 }
-let CAM = null;
-function stopCam() { if (CAM) { CAM.stop = true; try { CAM.stream.getTracks().forEach(t => t.stop()); } catch (_) {} CAM = null; } const v = $('iVid'); if (v) v.hidden = true; }
-async function camScan() {
-  if (CAM) { stopCam(); return; }
+async function find(code) {
+  code = String(code || '').trim(); if (!code) return; stopCam();
+  $('iMsg').textContent = 'Searching…'; $('iStu').innerHTML = ''; $('repForm').innerHTML = '';
+  const r = await call('dashFind', { code });
+  if (!r || !r.ok) { $('iMsg').innerHTML = '<span style="color:#a40027;font-weight:700">' + esc((r && r.message) || 'Not found.') + '</span>'; return; }
+  const st = r.student; CUR = { s: { barcode: st.barcode }, st }; $('iMsg').textContent = ''; $('iScan').value = '';
+  $('iStu').innerHTML = '<div class="rp" style="background:#f7fbf8;border-color:#bfe3c9;margin-top:8px"><div class="h"><span style="font-size:17px">' + esc(st.name) + '</span><span class="small">' + esc(st.reg) + '</span>' + (r.reports ? '<span class="badge b-gr">🚩 ' + r.reports + ' earlier report' + (r.reports > 1 ? 's' : '') + '</span>' : '') + '</div>' +
+    '<div class="sinfo"><div><span>Department</span>' + esc(st.dept) + '</div><div><span>Year</span>' + esc(st.year) + '</div><div><span>College</span>' + esc(st.inst) + '</div><div><span>Hostel</span>' + esc(st.hostel) + '</div></div></div><div id="repBox"></div>';
+  reportForm();
+}
+async function startCam() {
+  if (QR) { stopCam(); return; }
+  if (!window.Html5Qrcode) { $('iMsg').textContent = 'Camera scanner could not load. Check the internet, or type the register number.'; return; }
+  $('iMsg').textContent = ''; const box = $('iReader'); box.hidden = false; $('iCam').textContent = '✖ Stop camera';
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } }), v = $('iVid'); v.srcObject = stream; v.hidden = false; await v.play();
-    const det = new BarcodeDetector(); CAM = { stream, stop: false };
-    const tick = async () => { if (!CAM || CAM.stop) return; try { const b = await det.detect(v); if (b.length) { $('iScan').value = b[0].rawValue; $('iGo').click(); return; } } catch (_) {} setTimeout(tick, 250); }; tick();
-  } catch (_) { $('iMsg').textContent = 'Camera not available. Use the scanner or type the register number.'; }
+    const F = window.Html5QrcodeSupportedFormats;
+    QR = new Html5Qrcode('iReader', { verbose: false, formatsToSupport: [F.CODE_128, F.CODE_39, F.CODE_93, F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.ITF, F.CODABAR, F.QR_CODE], experimentalFeatures: { useBarCodeDetectorIfSupported: true } });
+    await QR.start({ facingMode: 'environment' }, { fps: 12, qrbox: (w, h) => ({ width: Math.floor(w * 0.9), height: Math.floor(Math.min(h, w) * 0.4) }) }, txt => { if (!QR) return; find(txt); }, () => {});
+  } catch (e) { stopCam(); $('iMsg').innerHTML = '<span style="color:#a40027;font-weight:700">Camera could not start. Allow camera permission for this site, or type the register number.</span>'; }
 }
 $('inst').onclick = instant;
 function closeM() { stopCam(); window.INSTANT = false; $('mbg').classList.remove('open'); }

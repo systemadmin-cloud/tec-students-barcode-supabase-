@@ -98,7 +98,7 @@ async function userStillValid(db: any, uid: string, version: unknown) {
 }
 
 /* Shown by ping: confirms which code is really deployed. */
-const BUILD = '2026-12-17-hostel-portal';
+const BUILD = '2026-12-21-staff-dashboard';
 const PUBLIC_ACTIONS = new Set(['ping', 'login', 'getPendingOutingCount', 'getPushKey', 'studentLogin', 'studentActivate']);
 const STAFF_ACTIONS = new Set([
   'whoami', 'scan', 'manualEntry', 'getStudent', 'getContact', 'outingStatus',
@@ -116,6 +116,9 @@ const HOSTEL_ACTIONS = new Set(['whoami', 'getApproval', 'hostelOverview', 'host
 const STUDENT_ACTIONS = new Set(['studentMe', 'studentRequests', 'studentApply', 'studentCancel', 'studentChangePassword', ...NOTIF_ACTIONS]);
 const LIB_VIEW = new Set(['libOverview', 'libVisits', 'libLoans']);
 const LIB_ACTIONS = new Set(['whoami', 'libLookup', 'libVisit', 'libCheckout', ...LIB_VIEW]);
+/* Staff dashboard + attendance dashboard: admin, principal and every HOD / class incharge / other authority.
+   Marking attendance (attSave) is checked again inside the handler: admin, HOD and class incharge only. */
+const DASH_ACTIONS = new Set(['whoami', 'dashMeta', 'dashStudents', 'dashStudentDetail', 'attClass', 'attSave']);
 const USER_ROLES = ['staff', 'warden', 'principal', 'official', 'librarian', 'admin'];
 
 /* Login roles: which secret holds the password, and what the token allows. */
@@ -271,7 +274,7 @@ Deno.serve(async (req) => {
       : session.r === 'staff' ? STAFF_ACTIONS.has(action)
       : session.r === 'student' ? STUDENT_ACTIONS.has(action)
       : session.r === 'librarian' ? LIB_ACTIONS.has(action)
-      : (HOSTEL_ACTIONS.has(action) || LIB_VIEW.has(action)); /* principal, other authorities: hostel + view-only library */
+      : (HOSTEL_ACTIONS.has(action) || LIB_VIEW.has(action) || DASH_ACTIONS.has(action)); /* principal, other authorities: hostel + view-only library + staff / attendance dashboards */
     if (!roleOk) {
       return out({ ok: false, code: 'FORBIDDEN', message: session.r === 'staff' && WARDEN_ACTIONS.has(action) ? 'Warden or Admin login required for this action.' : 'Admin login required for this action.' }, 403);
     }
@@ -1228,6 +1231,161 @@ Deno.serve(async (req) => {
       }
       tables.unshift({ title: 'Gate logs', headers: cols, rows: logs.map((x) => cols.map((k) => x[k] ?? '')) });
       return out({ ok: true, title: daily ? 'Daily Gate Report' : 'Monthly Gate Report', period, generatedAt: new Date().toLocaleString('en-IN', { timeZone: TZ }), summary, tables });
+    }
+
+
+    /* ================= STAFF DASHBOARD + ATTENDANCE (admin, principal, HOD, class incharge, other authorities) ================= */
+    if (DASH_ACTIONS.has(action) && action !== 'whoami') {
+      if (!['admin', 'principal', 'official'].includes(session.r)) return out({ ok: false, code: 'FORBIDDEN', message: 'Staff dashboard login required.' }, 403);
+      const LATE_FROM = 8 * 60 + 30, WINDOW_END = 15 * 60;          // 8:30 AM .. 3:00 PM: first IN after 8:30 = late
+      const bandOf = (n: number) => (n >= 8 ? 'RED' : n >= 5 ? 'ORANGE' : n >= 4 ? 'YELLOW' : 'NONE');   // 1-3 nothing, 4 yellow, 5-7 orange, 8+ red
+      const hm = (v: unknown) => { const t = istTime(v); return Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5)); };
+      const dayNum = (d: string) => Math.floor(Date.parse(d + 'T00:00:00Z') / 86400000);
+      const addDays = (d: string, n: number) => new Date(Date.parse(d + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);
+      const today = indiaDay();
+      const str = (k: string, n = 80) => String(p[k] ?? p.filters?.[k] ?? '').trim().slice(0, n);
+      let fromD = str('fromDate', 10), toD = str('toDate', 10);
+      if (!DATE_RE.test(toD)) toD = today;
+      if (!DATE_RE.test(fromD)) fromD = toD.slice(0, 8) + '01';
+      if (fromD > toD) fromD = toD;
+      if (dayNum(toD) - dayNum(fromD) > 92) fromD = addDays(toD, -92);
+      const flt = (q: any, kind: 'student' | 'log' | 'mark') => {
+        const dep = str('dept'), yr = str('year'), inst = str('institution'), host = str('hostel');
+        if (dep) q = q.eq('department', dep);
+        if (yr) q = q.eq('year', yr);
+        if (inst) q = q.eq('institution', inst);
+        if (host && kind === 'student') q = q.eq('hostel_status', host);
+        else if (host && kind === 'log') q = q.ilike('hostel_status', host);
+        return q;
+      };
+      const istStart = (d: string) => `${d}T00:00:00+05:30`, istEnd = (d: string) => `${addDays(d, 1)}T00:00:00+05:30`;
+      const LEAVE_OK = ['APPROVED', 'OUT', 'COMPLETED'];
+      const leaveSpan = (r: any) => ({ from: istDate(r.from_at), to: istDate(r.to_at) });
+      const leaveDays = (r: any) => { const sp = leaveSpan(r); return dayNum(sp.to) - dayNum(sp.from) + 1; };
+      const LONG_LEAVE = 2;                                            // more than 2 days in a row
+
+      if (action === 'dashMeta') {
+        const rows = await fetchAll(() => db.from('students').select('department,year,institution,hostel_status,barcode_id').order('barcode_id'), 20000);
+        const uniq = (k: string) => [...new Set(rows.map((r: any) => String(r[k] || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+        return out({
+          ok: true, departments: uniq('department'), years: uniq('year'), institutions: uniq('institution'), hostels: uniq('hostel_status'),
+          me: { role: session.r, name: session.n, position: session.sp || '', dept: session.dp || '', year: session.yr || '', canMark: session.r === 'admin' || (session.r === 'official' && (session.sp === 'HOD' || session.sp === 'CLASS_INCHARGE')) },
+          rules: { lateAfter: '08:30', windowEnd: '15:00', yellow: 4, orange: 5, red: 8, longLeaveDays: LONG_LEAVE },
+          today,
+        });
+      }
+
+      /* one pass that builds the student list with late count, attendance and leave flags */
+      const buildRoster = async (focusDay: string, period: number | null) => {
+        const term = str('q').replace(/[%,()*]/g, ' ').trim();
+        const students = await fetchAll(() => {
+          let q = flt(db.from('students').select('barcode_id,register_no,student_name,gender,department,year,institution,hostel_status,card_status').order('register_no').order('barcode_id'), 'student');
+          if (term) q = q.or(`student_name.ilike.%${term}%,register_no.ilike.%${term}%,barcode_id.ilike.%${term}%`);
+          return q;
+        }, 3000);
+        const ids = new Set(students.map((s: any) => s.barcode_id));
+        const inSet = (x: any) => ids.has(x.barcode_id);
+        const [rangeIn, focusLogs, marks, leaves] = await Promise.all([
+          fetchAll(() => flt(db.from('gate_logs').select('barcode_id,timestamp,scan_day,direction').eq('direction', 'IN').gte('scan_day', fromD).lte('scan_day', toD).order('timestamp').order('id'), 'log'), 60000),
+          fetchAll(() => flt(db.from('gate_logs').select('barcode_id,timestamp,direction,gate').eq('scan_day', focusDay).order('timestamp').order('id'), 'log'), 20000),
+          fetchAll(() => flt(db.from('attendance_marks').select('barcode_id,att_date,period,status').gte('att_date', fromD).lte('att_date', toD).order('att_date').order('id'), 'mark'), 60000),
+          fetchAll(() => db.from('hostel_requests').select('id,barcode_id,request_type,status,from_at,to_at,reason').eq('request_type', 'LEAVE').in('status', LEAVE_OK).lt('from_at', istEnd(toD)).gt('to_at', istStart(fromD)).order('from_at').order('id'), 20000),
+        ]);
+        /* late: first IN of each day, after 8:30 and not after 3:00 PM */
+        const firstIn = new Map<string, any>();
+        rangeIn.filter(inSet).forEach((x: any) => { const k = x.barcode_id + '|' + x.scan_day; if (!firstIn.has(k)) firstIn.set(k, x); });
+        const lateBy = new Map<string, string[]>();
+        firstIn.forEach((x, k) => { const m = hm(x.timestamp); if (m > LATE_FROM && m <= WINDOW_END) { (lateBy.get(x.barcode_id) || lateBy.set(x.barcode_id, []).get(x.barcode_id)!).push(x.scan_day); } });
+        const focusBy = countBy(focusLogs.filter(inSet), (x: any) => x.barcode_id);
+        const marksBy = countBy(marks.filter(inSet), (x: any) => x.barcode_id);
+        const leaveBy = countBy(leaves.filter(inSet), (x: any) => x.barcode_id);
+        return students.map((s: any) => {
+          const myLogs = focusBy.get(s.barcode_id) || [];
+          const fin = myLogs.find((x: any) => x.direction === 'IN'), last = myLogs[myLogs.length - 1];
+          const lateDates = (lateBy.get(s.barcode_id) || []).sort();
+          const mm = marksBy.get(s.barcode_id) || [];
+          const pres = mm.filter((x: any) => x.status === 'P').length, od = mm.filter((x: any) => x.status === 'OD').length, abs = mm.filter((x: any) => x.status === 'A').length;
+          /* absent run: consecutive marked days with no P / OD */
+          const dayState = new Map<string, boolean>();
+          mm.forEach((x: any) => dayState.set(x.att_date, (dayState.get(x.att_date) || false) || x.status !== 'A'));
+          let run = 0, best = 0; [...dayState.keys()].sort().forEach((d) => { if (!dayState.get(d)) { run++; best = Math.max(best, run); } else run = 0; });
+          const myLeaves = leaveBy.get(s.barcode_id) || [];
+          const longL = myLeaves.filter((r: any) => leaveDays(r) > LONG_LEAVE).sort((a: any, b: any) => leaveDays(b) - leaveDays(a))[0];
+          const onLeave = myLeaves.find((r: any) => { const sp = leaveSpan(r); return sp.from <= focusDay && focusDay <= sp.to; });
+          const mark = period ? mm.find((x: any) => x.att_date === focusDay && x.period === period) : null;
+          const flags: string[] = [];
+          if (longL) flags.push(`Leave ${leaveDays(longL)} days (${leaveSpan(longL).from} to ${leaveSpan(longL).to})`);
+          if (best > LONG_LEAVE) flags.push(`Absent ${best} days in a row`);
+          return {
+            barcode: s.barcode_id, reg: s.register_no, name: s.student_name, gender: s.gender, dept: s.department, year: s.year, institution: s.institution, hostel: s.hostel_status, card: s.card_status,
+            day: { firstIn: fin ? istTime(fin.timestamp).slice(0, 5) : '', lateToday: !!fin && hm(fin.timestamp) > LATE_FROM && hm(fin.timestamp) <= WINDOW_END, last: last ? { dir: last.direction, time: istTime(last.timestamp).slice(0, 5) } : null },
+            late: { count: lateDates.length, band: bandOf(lateDates.length) },
+            att: { present: pres, od, absent: abs, total: mm.length, pct: mm.length ? Math.round(((pres + od) / mm.length) * 1000) / 10 : null },
+            leaveToday: onLeave ? { from: leaveSpan(onLeave).from, to: leaveSpan(onLeave).to, reason: onLeave.reason || '' } : null,
+            longLeave: flags.length > 0, flags, mark: mark ? mark.status : '',
+          };
+        });
+      };
+      const summarize = (rows: any[]) => ({
+        total: rows.length, cameToday: rows.filter((r) => r.day.firstIn).length, lateToday: rows.filter((r) => r.day.lateToday).length,
+        yellow: rows.filter((r) => r.late.band === 'YELLOW').length, orange: rows.filter((r) => r.late.band === 'ORANGE').length, red: rows.filter((r) => r.late.band === 'RED').length,
+        longLeave: rows.filter((r) => r.longLeave).length, onLeaveToday: rows.filter((r) => r.leaveToday).length,
+      });
+
+      if (action === 'dashStudents') {
+        const focus = DATE_RE.test(str('day', 10)) ? str('day', 10) : today;
+        const rows = await buildRoster(focus, null);
+        return out({ ok: true, from: fromD, to: toD, day: focus, summary: summarize(rows), students: rows, truncated: rows.length >= 3000 });
+      }
+
+      if (action === 'attClass') {
+        const day = DATE_RE.test(str('date', 10)) ? str('date', 10) : today;
+        const period = Math.min(10, Math.max(1, Number(p.period || 1) | 0));
+        if (!str('dept') || !str('year')) return out({ ok: false, message: 'Choose department and year first.' });
+        const rows = await buildRoster(day, period);
+        const { data: who } = await db.from('attendance_marks').select('marked_by_name,marked_at').eq('att_date', day).eq('period', period).in('barcode_id', rows.slice(0, 200).map((r: any) => r.barcode)).order('marked_at', { ascending: false }).limit(1);
+        return out({ ok: true, date: day, period, from: fromD, to: toD, summary: summarize(rows), students: rows, lastMarkedBy: who?.[0] ? { name: who[0].marked_by_name, at: who[0].marked_at } : null });
+      }
+
+      if (action === 'attSave') {
+        const canMark = session.r === 'admin' || (session.r === 'official' && (session.sp === 'HOD' || session.sp === 'CLASS_INCHARGE'));
+        if (!canMark) return out({ ok: false, code: 'FORBIDDEN', message: 'Only the admin, HOD or class incharge can mark attendance.' }, 403);
+        const day = String(p.date || ''); const period = Math.min(10, Math.max(1, Number(p.period || 1) | 0));
+        if (!DATE_RE.test(day) || day > today) return out({ ok: false, message: 'Choose today or an earlier date.' });
+        if (session.r !== 'admin' && dayNum(today) - dayNum(day) > 7) return out({ ok: false, message: 'You can change attendance only for the last 7 days. Ask the admin for older dates.' });
+        const list = (Array.isArray(p.marks) ? p.marks : []).slice(0, 300).map((m: any) => ({ b: String(m.barcode || '').trim(), st: String(m.status || '').toUpperCase() })).filter((m: any) => m.b && ['P', 'A', 'OD', ''].includes(m.st));
+        if (!list.length) return out({ ok: false, message: 'Nothing to save.' });
+        const stu = await studentsByBarcode(list.map((m: any) => m.b));
+        const now = nowISO(); const who = session.un || session.n;
+        const rowsUp = list.filter((m: any) => m.st && stu.has(m.b)).map((m: any) => { const s = stu.get(m.b); return { att_date: day, period, barcode_id: m.b, register_no: s.register_no, student_name: s.student_name, department: s.department, year: s.year, institution: s.institution, status: m.st, marked_by: who, marked_by_name: session.n, marked_at: now, updated_at: now }; });
+        const clear = list.filter((m: any) => !m.st && stu.has(m.b)).map((m: any) => m.b);
+        if (rowsUp.length) { const { error } = await db.from('attendance_marks').upsert(rowsUp, { onConflict: 'barcode_id,att_date,period' }); if (error) return out({ ok: false, message: error.message + ' (Run supabase/migrations/202612210001_staff_dashboard.sql first.)' }); }
+        if (clear.length) await db.from('attendance_marks').delete().eq('att_date', day).eq('period', period).in('barcode_id', clear);
+        await audit(session.n, 'ATTENDANCE_MARKED', day, { period, saved: rowsUp.length, cleared: clear.length, present: rowsUp.filter((r: any) => r.status === 'P').length, absent: rowsUp.filter((r: any) => r.status === 'A').length });
+        return out({ ok: true, saved: rowsUp.length, cleared: clear.length });
+      }
+
+      if (action === 'dashStudentDetail') {
+        const s = await studentFor(String(p.barcode || p.reg || '')); if (!s) return out({ ok: false, message: 'Student not found.' });
+        const [logs, marks, reqs] = await Promise.all([
+          fetchAll(() => db.from('gate_logs').select('timestamp,scan_day,direction,gate,method,activity,reason').eq('barcode_id', s.barcode_id).gte('scan_day', fromD).lte('scan_day', toD).order('timestamp').order('id'), 20000),
+          fetchAll(() => db.from('attendance_marks').select('att_date,period,status,marked_by_name').eq('barcode_id', s.barcode_id).gte('att_date', fromD).lte('att_date', toD).order('att_date').order('period'), 5000),
+          fetchAll(() => db.from('hostel_requests').select('id,request_type,permission_scope,status,from_at,to_at,reason,decided_by').eq('barcode_id', s.barcode_id).lt('from_at', istEnd(toD)).gt('to_at', istStart(fromD)).order('from_at').order('id'), 2000),
+        ]);
+        const days: any[] = []; let lates = 0, came = 0;
+        for (let d = toD; d >= fromD; d = addDays(d, -1)) {
+          const sc = logs.filter((x: any) => x.scan_day === d), fin = sc.find((x: any) => x.direction === 'IN'), lastOut = [...sc].reverse().find((x: any) => x.direction === 'OUT');
+          const late = !!fin && hm(fin.timestamp) > LATE_FROM && hm(fin.timestamp) <= WINDOW_END; if (late) lates++; if (fin) came++;
+          const mk = marks.filter((x: any) => x.att_date === d), lv = reqs.filter((r: any) => LEAVE_OK.includes(r.status) && leaveSpan(r).from <= d && d <= leaveSpan(r).to);
+          if (!sc.length && !mk.length && !lv.length && new Date(d + 'T12:00:00Z').getUTCDay() === 0) continue;   // quiet Sundays hidden
+          days.push({ date: d, weekday: new Date(d + 'T12:00:00Z').toLocaleDateString('en-IN', { weekday: 'short', timeZone: 'UTC' }), firstIn: fin ? istTime(fin.timestamp).slice(0, 5) : '', lastOut: lastOut ? istTime(lastOut.timestamp).slice(0, 5) : '', late,
+            scans: sc.map((x: any) => ({ t: istTime(x.timestamp).slice(0, 5), dir: x.direction, gate: x.gate })), marks: mk.map((x: any) => ({ period: x.period, status: x.status })), leave: lv.map((r: any) => r.request_type + ' ' + leaveSpan(r).from + ' to ' + leaveSpan(r).to) });
+        }
+        const pres = marks.filter((x: any) => x.status === 'P').length, od = marks.filter((x: any) => x.status === 'OD').length;
+        return out({ ok: true, from: fromD, to: toD, student: { ...studentView(s), mobileMasked: mask(s.student_mobile), parentMasked: mask(s.parent_mobile) }, days,
+          summary: { daysCame: came, lateCount: lates, band: bandOf(lates), attPct: marks.length ? Math.round(((pres + od) / marks.length) * 1000) / 10 : null, marked: marks.length, absent: marks.filter((x: any) => x.status === 'A').length },
+          requests: reqs.map((r: any) => ({ id: r.id, type: r.request_type, scope: r.permission_scope, status: r.status, from: r.from_at, to: r.to_at, days: leaveDays(r), reason: r.reason || '', by: r.decided_by || '' })) });
+      }
     }
 
     /* ================= ADMIN ONLY BELOW ================= */

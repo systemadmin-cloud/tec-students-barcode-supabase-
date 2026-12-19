@@ -1,0 +1,113 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TEC Staff Dashboard</title><meta name="theme-color" content="#7d0040"><link rel="icon" href="icon-192.png">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#fbf1f6;color:#26121c;font-family:'Nunito Sans',Arial,sans-serif;font-size:14px}
+header{background:#7d0040;color:#fff;padding:12px 16px}header h1{margin:0;font-size:20px}header p{margin:2px 0 0;font-size:12px;opacity:.88}header a{color:#fff}
+.wrap{max-width:1300px;margin:0 auto;padding:12px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;margin:4px 0 10px}.card{background:#fff;border:1px solid #ecd5e1;border-radius:12px;padding:9px 12px}.card b{display:block;font-size:24px;color:#7d0040}.card span{font-size:12px;color:#7a6571;font-weight:700}
+.card.y b{color:#a37b00}.card.o b{color:#c25a00}.card.r b{color:#c0002f}
+.filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;background:#fff;border:1px solid #ecd5e1;border-radius:12px;padding:10px}
+label{display:block;font-size:12px;font-weight:800;color:#7a6571;margin:0 0 3px}input,select{width:100%;padding:9px;border:1px solid #d9b9ca;border-radius:8px;font:inherit;background:#fff}
+button.b{padding:9px 13px;border-radius:8px;border:1px solid #bb005c;background:#bb005c;color:#fff;font:inherit;font-weight:800;cursor:pointer}button.b.alt{background:#fff;color:#7d0040}button.b.sm{padding:4px 9px;font-size:12px}button.b:disabled{opacity:.5}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}.small{font-size:12px;color:#7a6571}
+.tablewrap{overflow:auto;max-height:68vh;background:#fff;border:1px solid #ecd5e1;border-radius:12px}table{border-collapse:collapse;width:100%}th,td{padding:8px 9px;border-bottom:1px solid #f1e3ea;text-align:left;white-space:nowrap;vertical-align:middle}th{position:sticky;top:0;background:#7d0040;color:#fff;font-size:12px;z-index:1}tr.row{cursor:pointer}tr.row:hover{background:#fdf3f8}
+.badge{display:inline-block;padding:3px 9px;border-radius:12px;font-weight:800;font-size:12px}
+.l-none{background:#f1e3ea;color:#5c4452}.l-YELLOW{background:#ffe66d;color:#5a4500}.l-ORANGE{background:#ffb066;color:#6b2f00}.l-RED{background:#c0002f;color:#fff}
+.b-in{background:#d7f5df;color:#0f6b2d}.b-out{background:#ffe8d2;color:#b24d00}.b-no{background:#eee;color:#666}.b-lv{background:#e8e3ff;color:#4a35b0}.b-flag{background:#ffd9df;color:#a40027}
+.msg{padding:10px;border-radius:8px;margin:8px 0;background:#f8e4ef}.msg.err{background:#ffd9df;color:#a40027;font-weight:700}
+.modalbg{position:fixed;inset:0;background:rgba(45,10,29,.6);display:none;align-items:flex-start;justify-content:center;padding:14px;overflow:auto;z-index:50}.modalbg.open{display:flex}
+.modal{background:#fff;border-radius:14px;width:100%;max-width:820px;padding:16px}.modal h2{margin:0 0 4px;color:#7d0040;font-size:19px}
+.sinfo{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:6px 14px;margin:8px 0}.sinfo div span{display:block;font-size:11px;color:#7a6571;font-weight:800}
+.day{border:1px solid #f1e3ea;border-radius:10px;padding:8px 10px;margin-top:6px}.day.late{border-color:#ffb066;background:#fff8f0}.day .h{display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-weight:800}
+.chip{display:inline-block;padding:2px 8px;border-radius:10px;font-size:12px;font-weight:700;margin:2px 3px 0 0;background:#f1e3ea}.chip.in{background:#d7f5df;color:#0f6b2d}.chip.out{background:#ffe8d2;color:#b24d00}
+.legend{display:flex;flex-wrap:wrap;gap:6px;align-items:center}[hidden]{display:none!important}
+</style></head><body>
+<header><h1>🧑‍🏫 Staff Dashboard</h1><p>Student history · gate IN / OUT times · late arrivals · attendance · <a href="./">Home</a> · <a href="attendance-dashboard/">Attendance dashboard</a></p></header>
+<div class="wrap">
+  <div class="cards" id="cards"></div>
+  <div class="filters">
+    <div><label>College</label><select id="fInst"><option value="">All colleges</option></select></div>
+    <div><label>Department</label><select id="fDept"><option value="">All departments</option></select></div>
+    <div><label>Year</label><select id="fYear"><option value="">All years</option></select></div>
+    <div><label>Hostel / Day scholar</label><select id="fHostel"><option value="">All</option></select></div>
+    <div><label>Search</label><input id="fQ" placeholder="Name or register no"></div>
+    <div><label>Late / attendance from</label><input type="date" id="fFrom"></div>
+    <div><label>to</label><input type="date" id="fTo"></div>
+    <div><label>Gate times for day</label><input type="date" id="fDay"></div>
+    <div><label>Sort</label><select id="fSort"><option value="reg">Register no</option><option value="late">Most late first</option><option value="att">Lowest attendance first</option><option value="flag">Flags first</option></select></div>
+  </div>
+  <div class="bar"><button class="b" id="go">Show</button><button class="b alt" id="mine" hidden>My class</button><button class="b alt" id="csv">⬇ CSV</button><span class="small" id="count"></span><span style="flex:1"></span>
+    <span class="legend small"><b>Late (count in range):</b> <span class="badge l-none">1-3</span> <span class="badge l-YELLOW">4 yellow</span> <span class="badge l-ORANGE">5-7 orange</span> <span class="badge l-RED">8+ red</span></span></div>
+  <div id="msg"></div>
+  <div class="tablewrap"><table><thead><tr><th>Reg no</th><th>Name</th><th>Dept</th><th>Year</th><th>Came (first IN)</th><th>Last scan</th><th>Late</th><th>Attendance</th><th>Notes</th></tr></thead><tbody id="tbody"></tbody></table></div>
+  <p class="small">Late = first IN scan of the day after 8:30 AM (counted up to 3:00 PM). Attendance % is from the marks saved in the Attendance dashboard. A flag shows when a student has more than 2 days of leave, or is absent more than 2 marked days in a row.</p>
+</div>
+<div class="modalbg" id="mbg"><div class="modal" id="modal"></div></div>
+<script src="supabase-config.js"></script><script src="supabase-api.js"></script><script src="auth.js" data-role="dash"></script>
+<script>
+const $ = id => document.getElementById(id), call = (a, x = {}) => TEC_SUPABASE_API(Object.assign({ action: a }, x));
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const f12 = t => { if (!t) return ''; const [h, m] = t.split(':').map(Number); return ((h % 12) || 12) + ':' + String(m).padStart(2, '0') + (h >= 12 ? ' PM' : ' AM'); };
+const fd = d => d ? new Date(d + 'T12:00:00Z').toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '';
+let META = null, ROWS = [], LAST = null;
+const norm = s => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
+function fill(sel, arr, all) { sel.innerHTML = '<option value="">' + all + '</option>' + arr.map(v => '<option>' + esc(v) + '</option>').join(''); }
+function pick(sel, want) { const o = [...sel.options].find(o => o.value && norm(o.value) === norm(want)); sel.value = o ? o.value : ''; return !!o; }
+const lateBadge = l => l.count ? '<span class="badge ' + (l.band === 'NONE' ? 'l-none' : 'l-' + l.band) + '">' + l.count + (l.band === 'NONE' ? '' : ' late') + '</span>' : '<span class="small">0</span>';
+function filters() { return { institution: $('fInst').value, dept: $('fDept').value, year: $('fYear').value, hostel: $('fHostel').value, q: $('fQ').value.trim(), fromDate: $('fFrom').value, toDate: $('fTo').value, day: $('fDay').value }; }
+
+async function load() {
+  $('go').disabled = true; $('msg').innerHTML = '<div class="msg">Loading…</div>';
+  const r = await call('dashStudents', filters()); $('go').disabled = false;
+  if (!r || !r.ok) { $('msg').innerHTML = '<div class="msg err">' + esc((r && r.message) || 'Could not load.') + '</div>'; return; }
+  $('msg').innerHTML = r.truncated ? '<div class="msg err">Too many students; showing the first 3000. Narrow the filters.</div>' : '';
+  ROWS = r.students; LAST = r; $('fFrom').value = r.from; $('fTo').value = r.to; $('fDay').value = r.day; render();
+}
+function render() {
+  const r = LAST, sm = r.summary, mode = $('fSort').value;
+  $('cards').innerHTML = [['Students', sm.total, ''], ['Came on ' + fd(r.day), sm.cameToday, ''], ['Late that day', sm.lateToday, 'o'], ['Yellow (4)', sm.yellow, 'y'], ['Orange (5-7)', sm.orange, 'o'], ['Red (8+)', sm.red, 'r'], ['On leave that day', sm.onLeaveToday, ''], ['Leave / absent > 2 days', sm.longLeave, 'r']].map(c => '<div class="card ' + c[2] + '"><b>' + c[1] + '</b><span>' + esc(c[0]) + '</span></div>').join('');
+  const rows = ROWS.slice();
+  if (mode === 'late') rows.sort((a, b) => b.late.count - a.late.count); else if (mode === 'att') rows.sort((a, b) => (a.att.pct == null ? 999 : a.att.pct) - (b.att.pct == null ? 999 : b.att.pct)); else if (mode === 'flag') rows.sort((a, b) => (b.longLeave ? 1 : 0) - (a.longLeave ? 1 : 0) || b.late.count - a.late.count);
+  $('count').textContent = rows.length + ' students · late counted ' + fd(r.from) + ' to ' + fd(r.to);
+  $('tbody').innerHTML = rows.map((s, i) => {
+    const came = s.day.firstIn ? '<span class="badge b-in">' + f12(s.day.firstIn) + '</span>' + (s.day.lateToday ? ' <span class="badge l-ORANGE">late</span>' : '') : (s.leaveToday ? '<span class="badge b-lv">On leave</span>' : '<span class="badge b-no">No scan</span>');
+    const last = s.day.last ? '<span class="badge ' + (s.day.last.dir === 'IN' ? 'b-in' : 'b-out') + '">' + s.day.last.dir + ' ' + f12(s.day.last.time) + '</span>' : '';
+    const att = s.att.total ? s.att.pct + '% <span class="small">(' + s.att.absent + ' abs / ' + s.att.total + ')</span>' : '<span class="small">not marked</span>';
+    const flags = s.flags.map(x => '<span class="badge b-flag">' + esc(x) + '</span>').join(' ');
+    return '<tr class="row" data-i="' + i + '"><td>' + esc(s.reg) + '</td><td><b>' + esc(s.name) + '</b></td><td>' + esc(s.dept) + '</td><td>' + esc(s.year) + '</td><td>' + came + '</td><td>' + last + '</td><td>' + lateBadge(s.late) + '</td><td>' + att + '</td><td>' + flags + '</td></tr>';
+  }).join('') || '<tr><td colspan="9" class="small" style="padding:18px">No students for these filters.</td></tr>';
+  [...$('tbody').querySelectorAll('tr.row')].forEach(tr => tr.onclick = () => detail(rows[Number(tr.dataset.i)]));
+}
+async function detail(s) {
+  $('modal').innerHTML = '<div class="small">Loading ' + esc(s.name) + '…</div>'; $('mbg').classList.add('open');
+  const r = await call('dashStudentDetail', { barcode: s.barcode, fromDate: $('fFrom').value, toDate: $('fTo').value });
+  if (!r || !r.ok) { $('modal').innerHTML = '<div class="msg err">' + esc((r && r.message) || 'Failed') + '</div><button class="b alt" onclick="closeM()">Close</button>'; return; }
+  const st = r.student, sm = r.summary;
+  $('modal').innerHTML = '<div style="display:flex;gap:8px;align-items:center"><h2 style="flex:1">' + esc(st.name) + ' <span class="small">' + esc(st.reg) + '</span></h2><button class="b alt sm" onclick="closeM()">✕ Close</button></div>' +
+    '<div class="sinfo"><div><span>Department</span>' + esc(st.dept) + '</div><div><span>Year</span>' + esc(st.year) + '</div><div><span>College</span>' + esc(st.inst) + '</div><div><span>Hostel</span>' + esc(st.hostel) + '</div><div><span>Student mobile</span>' + esc(st.mobileMasked) + '</div><div><span>Parent mobile</span>' + esc(st.parentMasked) + '</div></div>' +
+    '<div class="sinfo"><div><span>Days came</span>' + sm.daysCame + '</div><div><span>Late days</span>' + lateBadge({ count: sm.lateCount, band: sm.band }) + '</div><div><span>Attendance</span>' + (sm.attPct == null ? 'not marked' : sm.attPct + '% (' + sm.absent + ' absent)') + '</div></div>' +
+    (r.requests.length ? '<h3 style="margin:10px 0 2px;color:#7d0040">Leave / permission / outing</h3>' + r.requests.map(q => '<div class="day"><span class="badge b-lv">' + esc(q.type) + '</span> ' + esc(q.status) + ' · ' + new Date(q.from).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) + ' to ' + new Date(q.to).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) + (q.type === 'LEAVE' ? ' · ' + q.days + ' day(s)' : '') + (q.reason ? '<div class="small">' + esc(q.reason) + '</div>' : '') + '</div>').join('') : '') +
+    '<h3 style="margin:10px 0 2px;color:#7d0040">Day by day · ' + fd(r.from) + ' to ' + fd(r.to) + '</h3>' +
+    r.days.map(d => '<div class="day ' + (d.late ? 'late' : '') + '"><div class="h"><span>' + fd(d.date) + ' <span class="small">' + esc(d.weekday) + '</span></span>' +
+      (d.firstIn ? '<span class="badge b-in">Came ' + f12(d.firstIn) + '</span>' : '<span class="badge b-no">No scan</span>') + (d.late ? '<span class="badge l-ORANGE">Late</span>' : '') + (d.lastOut ? '<span class="badge b-out">Left ' + f12(d.lastOut) + '</span>' : '') +
+      d.marks.map(m => '<span class="badge ' + (m.status === 'A' ? 'b-flag' : 'b-in') + '">P' + m.period + ': ' + m.status + '</span>').join('') + d.leave.map(l => '<span class="badge b-lv">' + esc(l) + '</span>').join('') + '</div>' +
+      (d.scans.length ? '<div>' + d.scans.map(x => '<span class="chip ' + (x.dir === 'IN' ? 'in' : 'out') + '">' + x.dir + ' ' + f12(x.t) + '</span>').join('') + '</div>' : '') + '</div>').join('');
+}
+function closeM() { $('mbg').classList.remove('open'); }
+$('mbg').onclick = e => { if (e.target === $('mbg')) closeM(); };
+$('csv').onclick = () => {
+  if (!LAST) return; const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+  const head = ['Register no', 'Name', 'Department', 'Year', 'College', 'Hostel', 'First IN (' + LAST.day + ')', 'Late count', 'Late colour', 'Attendance %', 'Absent marks', 'Marked', 'Notes'];
+  const lines = [head.map(q).join(',')].concat(ROWS.map(s => [s.reg, s.name, s.dept, s.year, s.institution, s.hostel, s.day.firstIn, s.late.count, s.late.band, s.att.pct == null ? '' : s.att.pct, s.att.absent, s.att.total, s.flags.join('; ')].map(q).join(',')));
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv' })); a.download = 'staff-dashboard-' + LAST.day + '.csv'; a.click();
+};
+$('go').onclick = load; $('fQ').onkeydown = e => { if (e.key === 'Enter') load(); };
+['fInst', 'fDept', 'fYear', 'fHostel', 'fSort'].forEach(id => $(id).onchange = () => id === 'fSort' ? render() : load());
+function mine() { if (!META) return; const m = META.me; pick($('fDept'), m.dept); if (m.position === 'CLASS_INCHARGE') pick($('fYear'), m.year); else $('fYear').value = ''; }
+$('mine').onclick = () => { mine(); load(); };
+(async function init() {
+  const r = await call('dashMeta'); if (!r || !r.ok) { $('msg').innerHTML = '<div class="msg err">' + esc((r && r.message) || 'Could not load.') + '</div>'; return; }
+  META = r; fill($('fInst'), r.institutions, 'All colleges'); fill($('fDept'), r.departments, 'All departments'); fill($('fYear'), r.years, 'All years'); fill($('fHostel'), r.hostels, 'All');
+  if (r.me.position === 'CLASS_INCHARGE' || r.me.position === 'HOD') { $('mine').hidden = false; $('mine').textContent = r.me.position === 'HOD' ? 'My department' : 'My class'; mine(); }
+  load();
+})();
+</script></body></html>

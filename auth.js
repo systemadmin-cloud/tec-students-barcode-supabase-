@@ -2,12 +2,13 @@
    Usage:  <script src="auth.js" data-role="staff"></script>   staff OR admin may open the page
            <script src="auth.js" data-role="admin"></script>   admin only
            <script src="auth.js" data-role="warden"></script>  warden (all / boys / girls hostel) OR admin
+           <script src="auth.js" data-role="dash"></script>     staff dashboard: principal, HOD, class incharge, other authorities OR admin
            <script src="auth.js" data-role="hostel"></script>   hostel monitoring: warden, principal, other authorities OR admin
    Load it AFTER supabase-config.js and supabase-api.js. */
 window.TEC_AUTH = (function () {
   const KEY = 'tecSession';
   const tag = document.currentScript;
-  const need = ['admin', 'warden', 'hostel', 'library'].includes(tag && tag.dataset.role) ? tag.dataset.role : 'staff';
+  const need = ['admin', 'warden', 'hostel', 'library', 'dash'].includes(tag && tag.dataset.role) ? tag.dataset.role : 'staff';
 
   function load() {
     try {
@@ -22,6 +23,7 @@ window.TEC_AUTH = (function () {
     if (!s) return false;
     if (s.role === 'admin') return true;
     if (need === 'warden') return s.role === 'warden';
+    if (need === 'dash') return ['principal', 'official'].includes(s.role);   // staff dashboard: principal, HOD, class incharge, other authorities
     if (need === 'library') return ['librarian', 'principal', 'official'].includes(s.role);   // library page (principal / others view only)
     if (need === 'hostel') return ['warden', 'principal', 'official'].includes(s.role);   // hostel monitoring page
     if (need === 'staff') return s.role === 'staff';
@@ -31,6 +33,7 @@ window.TEC_AUTH = (function () {
     staff: [['staff', 'Shared password - Staff'], ['admin', 'Shared password - Admin']],
     admin: [['admin', 'Shared password - Admin']],
     library: [['admin', 'Shared password - Admin']],
+    dash: [['admin', 'Shared password - Admin']],
     hostel: [['warden', 'Shared password - Warden (all hostels)'], ['warden_boys', 'Shared password - Boys hostel warden'], ['warden_girls', 'Shared password - Girls hostel warden'], ['admin', 'Shared password - Admin']],
     warden: [['warden', 'Shared password - Warden (all hostels)'], ['warden_boys', 'Shared password - Boys hostel warden'], ['warden_girls', 'Shared password - Girls hostel warden'], ['admin', 'Shared password - Admin']]
   };

@@ -29,3 +29,10 @@ Run `supabase/migrations/202612190001_library.sql`, deploy `tec-api` again. In U
 Run `supabase/migrations/202612200001_college_permissions.sql`, deploy `tec-api` again.
 - Users & activity: role "HOD / Class incharge / other authority" -> choose position, department (and year for class incharge). Admin sets the approval mode there (all levels in order, or approve directly / send on).
 - Students: hostel students choose Hostel permission or College permission; day scholars get College permission only. HOD / class incharge log in at /hostel.html and see only their own department / year.
+
+## Staff dashboard + Attendance dashboard
+1. Run `supabase/migrations/202612210001_staff_dashboard.sql`, then deploy `tec-api` again (ping should show `2026-12-21-staff-dashboard`).
+2. **Staff dashboard** = `staff.html` (principal, HOD, class incharge, other authorities, admin). Filter by college, department, year, hostel / day scholar. Shows first IN time, last scan, late count, attendance %, leave flags; click a student for the full day-by-day history. A class incharge / HOD opens on their own class / department.
+3. **Attendance dashboard** = folder `attendance-dashboard/` (own login with the staff username; deploy it alone to its own domain, it only needs `config.js`). Pick department, year, date and hour, mark P / A / OD, save. Admin, HOD and class incharge can mark (any class); principal and other authorities are view-only. Past dates: last 7 days (admin: any date).
+4. **Late rule** (barcode scans): first IN of the day after 8:30 AM (counted up to 3:00 PM) is late. Count in the chosen date range (default: this month): 1-3 no colour, 4 yellow, 5-7 orange, 8+ red. Change the numbers in `bandOf` and `LATE_FROM` in `tec-api/index.ts`.
+5. **Continuous leave**: flagged when an approved Leave is more than 2 days, or a student is marked absent for more than 2 marked days in a row.

@@ -1,19 +1,124 @@
 <!DOCTYPE html>
-<html lang="en"><head><title>Gate Scanner · Thangavelu Engineering College</title><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#bb005c"><link rel="icon" href="icon-192.png"><link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icon-192.png"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@700&family=Nunito+Sans:wght@400;600;700&display=swap" rel="stylesheet"><link rel="stylesheet" href="common.css">
+<html lang="en">
+<head>
+<title>Gate Scanner · Thangavelu Engineering College</title>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#bb005c">
+<link rel="icon" href="icon-192.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@700&family=Nunito+Sans:wght@400;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="common.css">
 <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
-<style>#reader{width:100%;min-height:200px;border-radius:12px;overflow:hidden;background:#1a0a13;margin-top:10px}#reader video{border-radius:12px}.camrow{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px}</style></head><body>
-<header class="brand" style="padding-top:14px"><img class="logo" style="width:72px;height:72px" src="icon-512.png" alt="Thangavelu Engineering College logo"><h1 class="college-name" style="font-size:clamp(22px,6vw,32px)">Thangavelu Engineering College</h1></header>
-<nav class="nav" style="justify-content:flex-end"><button type="button" class="btn secondary" id="settingsToggle">⚙️ Settings</button></nav>
+<style>
+/* ---------- Gate scanner page (mobile-friendly) ---------- */
+.brand{position:relative}
+.brand .logo{display:block;margin:0 auto;width:88px;height:88px}
+.brand .college-name{font-size:clamp(22px,5.2vw,36px);margin-top:10px}
+.brand .motto{font-size:12px}
+.head-settings{position:absolute;right:6px;top:20px;padding:9px 14px;font-size:14px;line-height:1.2}
+
+/* Scan method switch: Use Camera | Use Scanner */
+.scan-switch{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:5px;margin:12px 0;background:#f9e3ee;border:1px solid var(--line);border-radius:13px}
+.scan-tab{display:flex;align-items:center;justify-content:center;gap:6px;min-height:46px;padding:9px 8px;border:0;border-radius:9px;background:transparent;color:var(--brand-dark);font:inherit;font-weight:800;font-size:15px;line-height:1.2;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+.scan-tab[aria-selected="true"]{background:var(--brand);color:#fff;box-shadow:0 4px 12px rgba(187,0,92,.28)}
+.scan-tab:focus-visible{outline:3px solid rgba(187,0,92,.35);outline-offset:2px}
+.scan-pane label{margin:4px 0 6px;font-size:14px}
+
+/* Camera pane: hidden until the camera is actually started (no black box on phone) */
+#reader{display:none;width:100%;max-width:100%;border-radius:12px;overflow:hidden;background:#1a0a13}
+#reader.show{display:block;min-height:180px;margin-bottom:10px}
+#reader video{display:block;max-width:100%;border-radius:12px}
+#reader img{max-width:100%}
+.cam-btn{width:100%;min-height:50px}
+#camHelp{margin-top:8px}
+
+/* Scanner pane: USB / external scanner, hardware keyboard, mobile keyboard */
+#scanForm{margin:0}
+.scan-entry{display:flex;gap:8px;align-items:stretch}
+.scan-entry input{flex:1 1 auto;min-width:0;font-size:17px}
+.scan-entry input::placeholder{font-size:15px}
+.scan-go{flex:0 0 auto;min-height:52px;padding:0 16px;white-space:nowrap}
+.scan-tip{margin-top:8px}
+
+/* Keep the login box usable when the phone keyboard is open */
+body #tecLogin{align-items:flex-start;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+body #tecLogin form{margin:auto}
+
+@media (max-width:640px){
+  body{padding:0 10px 44px;padding-bottom:calc(44px + env(safe-area-inset-bottom,0px))}
+  .brand{display:flex;align-items:center;gap:10px;text-align:left;padding:8px 0}
+  .brand .logo{width:44px;height:44px;flex:0 0 44px;margin:0;box-shadow:0 4px 12px rgba(187,0,92,.22)}
+  .brand .brand-text{flex:1 1 auto;min-width:0}
+  .brand .college-name{font-size:clamp(16px,4.6vw,20px);line-height:1.15;letter-spacing:.01em;margin:0}
+  .brand .motto{display:none}
+  .head-settings{position:static;flex:0 0 auto;width:42px;height:42px;padding:0;margin:0;display:inline-flex;align-items:center;justify-content:center;font-size:18px;line-height:1;border-radius:10px}
+  .head-settings .hs-label{display:none}
+  .app{padding:14px 13px 16px;border-radius:13px;margin-bottom:12px}
+  .app-title{font-size:18px;margin-bottom:2px}
+  .subtitle{margin-bottom:8px;font-size:13px}
+  .mode-status{font-size:12px;padding:4px 10px;margin-bottom:8px}
+  #autoDirBtn{display:block;width:100%;margin:0 0 8px;padding:8px 10px;font-size:12.5px;text-align:center;white-space:normal;line-height:1.3}
+  .scan-switch{margin:6px 0 10px}
+  .scan-tab{min-height:48px}
+  .scan-pane label{margin-top:2px}
+  #message{margin-top:10px}
+  .watermark{font-size:11px;bottom:calc(8px + env(safe-area-inset-bottom,0px))}
+}
+@media (max-width:360px){
+  .scan-tab{font-size:13.5px;gap:4px;padding:8px 4px}
+}
+</style>
+</head>
+<body>
+<header class="brand">
+  <img class="logo" src="icon-512.png" alt="Thangavelu Engineering College logo">
+  <div class="brand-text">
+    <h1 class="college-name">Thangavelu Engineering College</h1>
+    <div class="motto">FAITH · PEACE · WISDOM</div>
+  </div>
+  <button type="button" class="btn secondary head-settings" id="settingsToggle" aria-controls="settings" aria-expanded="false" aria-label="Settings" title="Settings">⚙️ <span class="hs-label">Settings</span></button>
+</header>
 <section class="settings" id="settings"></section>
-<main class="app"><h2 class="app-title">Student Gate Entry / Exit</h2><div class="subtitle" id="subtitle"></div>
-    <div class="mode-status" id="modeStatus"></div>
-    <div id="reader"></div><div class="camrow"><button type="button" class="btn" id="camBtn">📷 Start camera</button></div><div class="small" id="camHelp">Point the camera at the barcode on the student ID card. Hold steady, about 15–20 cm away.</div><label for="barcode">USB scanner / type barcode or register number</label><input id="barcode" type="text" inputmode="text" autocomplete="off" placeholder="Scan with USB scanner, or type and press Enter">
-    <div class="last-scan" id="lastScan" hidden></div>
-    <div id="studentPanel" class="panel" hidden></div>
-    <div id="manualActions" class="manual-actions" hidden><button type="button" class="btn direction entry" id="manualInBtn">↘ ENTRY (IN)</button><button type="button" class="btn direction exit" id="manualOutBtn">↗ EXIT (OUT)</button></div>
-    <div class="row"><button type="button" class="btn clear" id="clearBtn">↺ Clear / Scan Next Student</button></div>
-    <div id="message" role="status" aria-live="polite" class="status info">Ready. Scan a student barcode.</div>
-    <div class="small" id="modeHelp"></div>
+<main class="app">
+  <h2 class="app-title">Student Gate Entry / Exit</h2>
+  <div class="subtitle" id="subtitle"></div>
+  <div class="mode-status" id="modeStatus"></div>
+
+  <div class="scan-switch" role="tablist" aria-label="Choose how to scan">
+    <button type="button" class="scan-tab" id="tabCamera" role="tab" aria-selected="true" aria-controls="cameraPane">📷 Use Camera</button>
+    <button type="button" class="scan-tab" id="tabScanner" role="tab" aria-selected="false" aria-controls="scannerPane" tabindex="-1">⌨️ Use Scanner</button>
+  </div>
+
+  <section class="scan-pane" id="cameraPane" role="tabpanel" aria-labelledby="tabCamera">
+    <div id="reader"></div>
+    <button type="button" class="btn cam-btn" id="camBtn">📷 Start camera</button>
+    <div class="small" id="camHelp" aria-live="polite">Tap “Start camera” and point it at the barcode on the student ID card. Hold steady, about 15–20 cm away.</div>
+  </section>
+
+  <section class="scan-pane" id="scannerPane" role="tabpanel" aria-labelledby="tabScanner" hidden>
+    <form id="scanForm" novalidate>
+      <label for="barcode">USB scanner / type barcode or register number</label>
+      <div class="scan-entry">
+        <input id="barcode" name="barcode" type="text" inputmode="text" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="go" placeholder="Type or scan, then press Go">
+        <button type="submit" class="btn scan-go" id="scanGo">Scan ➜</button>
+      </div>
+      <div class="small scan-tip">USB / Bluetooth scanner: just scan (it types the code + presses Enter). Mobile keyboard: type the code and tap <b>Go</b> / <b>Scan</b>.</div>
+    </form>
+  </section>
+
+  <div id="message" role="status" aria-live="polite" class="status info">Ready. Scan a student barcode.</div>
+  <div class="last-scan" id="lastScan" hidden></div>
+  <div id="studentPanel" class="panel" hidden></div>
+  <div id="manualActions" class="manual-actions" hidden>
+    <button type="button" class="btn direction entry" id="manualInBtn">↘ ENTRY (IN)</button>
+    <button type="button" class="btn direction exit" id="manualOutBtn">↗ EXIT (OUT)</button>
+  </div>
+  <div class="row"><button type="button" class="btn clear" id="clearBtn">↺ Clear / Scan Next Student</button></div>
+  <div class="small" id="modeHelp"></div>
 </main>
 <div class="watermark" aria-hidden="true">THIVARA SOLUTIONS</div>
 <script src="supabase-config.js"></script>
@@ -22,33 +127,176 @@
 <script src="phone.js"></script>
 <script src="common.js"></script>
 <script>
-const $ = TEC.$; let qr = null, running = false;
+const $ = TEC.$;
+const MODE_KEY = 'tecGateScanMode';
+const CAM_HELP = 'Tap “Start camera” and point it at the barcode on the student ID card. Hold steady, about 15–20 cm away.';
+let qr = null, running = false, starting = false, camSeq = 0;
+let scanMode = 'camera';
+try { if (localStorage.getItem(MODE_KEY) === 'scanner') scanMode = 'scanner'; } catch (_) {}
+
+function focusBarcode() {
+  const i = $('barcode');
+  if (!i || document.getElementById('tecLogin')) return;
+  try { i.focus({ preventScroll: true }); } catch (_) { try { i.focus(); } catch (__) {} }
+}
+
 TEC.mount({
-  onDone: () => { const i = $('barcode'); i.disabled = false; if (!document.getElementById('tecLogin') && !document.querySelector('#settings :focus')) { i.focus({ preventScroll: true }); i.select(); } },
+  onDone: () => {
+    const i = $('barcode');
+    i.disabled = false;
+    if (scanMode !== 'scanner') return;                       /* camera mode: never pop the phone keyboard */
+    if (document.getElementById('tecLogin')) return;
+    if ($('settings').classList.contains('open') || document.querySelector('#settings :focus')) return;
+    focusBarcode();
+    try { i.select(); } catch (_) {}
+  },
   onClear: () => { $('barcode').value = ''; }
 });
-$('barcode').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); TEC.submit(e.target.value); e.target.select(); } });
-$('barcode').addEventListener('focus', e => e.target.select());
-async function startCam() {
-  if (running) return;
-  if (typeof Html5Qrcode === 'undefined') { $('camHelp').textContent = 'Camera library could not load (check internet). You can still type the barcode below.'; return; }
-  try {
-    const F = Html5QrcodeSupportedFormats;
-    qr = new Html5Qrcode('reader', { verbose: false, formatsToSupport: [F.CODE_128, F.CODE_39, F.CODE_93, F.EAN_13, F.EAN_8, F.UPC_A, F.ITF, F.CODABAR, F.QR_CODE], experimentalFeatures: { useBarCodeDetectorIfSupported: true } });
-    await qr.start({ facingMode: 'environment' }, { fps: 12, qrbox: (w, h) => ({ width: Math.floor(w * 0.92), height: Math.floor(Math.min(h * 0.6, w * 0.5)) }) }, text => TEC.submit(text), () => {});
-    running = true; $('camBtn').textContent = '⏹ Stop camera'; $('camHelp').textContent = 'Camera on. Point it at the student ID barcode.';
-  } catch (e) {
-    qr = null; $('camHelp').textContent = 'Could not start the camera: allow camera permission for this site (HTTPS required), then press Start camera. You can type the barcode meanwhile.';
+
+/* ---------- separate options: Use Camera / Use Scanner ---------- */
+function updateModeUI() {
+  const cam = scanMode === 'camera';
+  $('tabCamera').setAttribute('aria-selected', cam ? 'true' : 'false');
+  $('tabCamera').tabIndex = cam ? 0 : -1;
+  $('tabScanner').setAttribute('aria-selected', cam ? 'false' : 'true');
+  $('tabScanner').tabIndex = cam ? -1 : 0;
+  $('cameraPane').hidden = !cam;
+  $('scannerPane').hidden = cam;
+}
+
+function setMode(mode, focusInput) {
+  scanMode = mode === 'scanner' ? 'scanner' : 'camera';
+  try { localStorage.setItem(MODE_KEY, scanMode); } catch (_) {}
+  updateModeUI();
+  if (scanMode === 'camera') {
+    try { $('barcode').blur(); } catch (_) {}                 /* close the mobile keyboard before the camera */
+  } else {
+    stopCam();
+    if (focusInput) focusBarcode();
   }
 }
-async function stopCam() { if (qr && running) { try { await qr.stop(); qr.clear(); } catch (e) {} } running = false; qr = null; $('camBtn').textContent = '📷 Start camera'; }
-$('camBtn').onclick = () => running ? stopCam() : startCam();
-document.addEventListener('visibilitychange', () => { if (document.hidden) stopCam(); });
-/* USB scanners type into the box: keep it focused unless the person is using Settings or a button. */
-document.addEventListener('click', e => {
-  if (!window.TEC_AUTH.ok() || document.getElementById('tecLogin')) return;                     /* never steal focus from the login box */
-  if (e.target.closest('input,textarea,select,label,button,a,#settings,#settingsToggle')) return;  /* or from any field / button the person is using */
-  $('barcode').focus({ preventScroll: true });
+
+$('tabCamera').addEventListener('click', () => setMode('camera'));
+$('tabScanner').addEventListener('click', () => setMode('scanner', true));
+document.querySelector('.scan-switch').addEventListener('keydown', e => {
+  if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+  e.preventDefault();
+  const next = scanMode === 'camera' ? 'scanner' : 'camera';
+  setMode(next, next === 'scanner');
+  $(next === 'camera' ? 'tabCamera' : 'tabScanner').focus();
 });
-window.addEventListener('load', () => { if (window.TEC_AUTH.ok() && window.TEC_API_URL && !window.TEC_API_URL.includes('YOUR-PROJECT')) startCam(); });
-</script></body></html>
+updateModeUI();
+
+/* ---------- camera ---------- */
+function camIdleUI(helpText) {
+  starting = false;
+  $('camBtn').disabled = false;
+  $('camBtn').textContent = '📷 Start camera';
+  $('camHelp').textContent = helpText || CAM_HELP;
+  $('reader').classList.remove('show');
+}
+
+async function startCam() {
+  if (running || starting) return;
+  if (scanMode !== 'camera') return;
+  if (typeof Html5Qrcode === 'undefined') {
+    $('camHelp').textContent = 'Camera library could not load (check internet). You can still use “Use Scanner” above to type the barcode.';
+    return;
+  }
+  const seq = ++camSeq;
+  starting = true;
+  $('camBtn').disabled = true;
+  $('camBtn').textContent = '⏳ Starting camera…';
+  $('camHelp').textContent = 'Allow camera permission if your browser asks, then point the phone at the barcode.';
+  $('reader').classList.add('show');
+  let inst = null;
+  try {
+    const F = Html5QrcodeSupportedFormats;
+    inst = new Html5Qrcode('reader', {
+      verbose: false,
+      formatsToSupport: [F.CODE_128, F.CODE_39, F.CODE_93, F.EAN_13, F.EAN_8, F.UPC_A, F.ITF, F.CODABAR, F.QR_CODE],
+      experimentalFeatures: { useBarCodeDetectorIfSupported: true }
+    });
+    await inst.start(
+      { facingMode: 'environment' },
+      { fps: 12, qrbox: (w, h) => ({ width: Math.floor(w * 0.92), height: Math.floor(Math.min(h * 0.6, w * 0.5)) }) },
+      text => { if (seq === camSeq && scanMode === 'camera') TEC.submit(text); },
+      () => {}
+    );
+    if (seq !== camSeq || scanMode !== 'camera') {            /* stopped/switched while the camera was starting */
+      try { await inst.stop(); } catch (_) {}
+      try { inst.clear(); } catch (_) {}
+      if (starting) camIdleUI();
+      return;
+    }
+    qr = inst;
+    running = true;
+    starting = false;
+    $('camBtn').disabled = false;
+    $('camBtn').textContent = '⏹ Stop camera';
+    $('camHelp').textContent = 'Camera is on. Point it at the barcode on the student ID card and hold steady.';
+  } catch (e) {
+    if (inst) { try { inst.clear(); } catch (_) {} }
+    qr = null;
+    running = false;
+    if (starting) camIdleUI(seq === camSeq
+      ? 'Could not start the camera. Allow camera permission for this site in your browser settings, then tap “Start camera” again — or use “Use Scanner” to type the barcode.'
+      : '');
+  }
+}
+
+async function stopCam() {
+  camSeq++;
+  const seq = camSeq;
+  const inst = qr, wasRunning = running;
+  qr = null;
+  running = false;
+  $('reader').classList.remove('show');
+  if (!starting) camIdleUI();                                  /* if a start is in flight, startCam resets the UI when it settles */
+  if (inst) {
+    try { if (wasRunning) await inst.stop(); } catch (_) {}
+    if (seq === camSeq) { try { inst.clear(); } catch (_) {} }
+  }
+}
+
+$('camBtn').addEventListener('click', () => { if (running || starting) stopCam(); else startCam(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden && (running || starting)) stopCam(); });
+
+/* ---------- scanner input: USB / Bluetooth scanner or mobile keyboard ---------- */
+function submitTyped() {
+  if (scanMode !== 'scanner') return;
+  const i = $('barcode');
+  const v = i.value.trim();
+  if (!v) { focusBarcode(); return; }
+  TEC.submit(v);
+  focusBarcode();
+  try { i.select(); } catch (_) {}
+}
+$('scanForm').addEventListener('submit', e => { e.preventDefault(); submitTyped(); });
+$('barcode').addEventListener('keydown', e => {
+  if ((e.key === 'Enter' || e.keyCode === 13) && !e.isComposing) { e.preventDefault(); submitTyped(); }
+});
+
+/* Keep the input focused for a USB scanner unless the person is using Settings or another field. */
+document.addEventListener('click', e => {
+  if (scanMode !== 'scanner') return;
+  if (!window.TEC_AUTH || !window.TEC_AUTH.ok() || document.getElementById('tecLogin')) return;
+  if (e.target.closest('input,textarea,select,label,button,a,#settings,#settingsToggle')) return;
+  focusBarcode();
+});
+
+$('settingsToggle').addEventListener('click', () => {
+  const open = $('settings').classList.contains('open');
+  $('settingsToggle').setAttribute('aria-expanded', open ? 'true' : 'false');
+  if (open) {
+    stopCam();
+    try { $('barcode').blur(); } catch (_) {}
+  }
+});
+
+window.addEventListener('load', () => {
+  if (scanMode === 'scanner' && window.TEC_AUTH && window.TEC_AUTH.ok() && !document.getElementById('tecLogin')) focusBarcode();
+});
+</script>
+</body>
+</html>

@@ -36,3 +36,9 @@ Run `supabase/migrations/202612200001_college_permissions.sql`, deploy `tec-api`
 3. **Attendance dashboard** = folder `attendance-dashboard/` (own login with the staff username; deploy it alone to its own domain, it only needs `config.js`). Pick department, year, date and hour, mark P / A / OD, save. Admin, HOD and class incharge can mark (any class); principal and other authorities are view-only. Past dates: last 7 days (admin: any date).
 4. **Late rule** (barcode scans): first IN of the day after 8:30 AM (counted up to 3:00 PM) is late. Count in the chosen date range (default: this month): 1-3 no colour, 4 yellow, 5-7 orange, 8+ red. Change the numbers in `bandOf` and `LATE_FROM` in `tec-api/index.ts`.
 5. **Continuous leave**: flagged when an approved Leave is more than 2 days, or a student is marked absent for more than 2 marked days in a row.
+
+## Student reports (not groomed / suspended / other) with photo on Google Drive
+1. Run the new part of `supabase/migrations/202612210001_staff_dashboard.sql` (adds `student_reports`), deploy `tec-api` again.
+2. Google Drive: open `google-apps-script/drive-photos.gs`, follow the 4 steps at its top (new Apps Script project, `TOKEN` script property, deploy as web app), then set Supabase secrets `GOOGLE_DRIVE_WEBAPP_URL` and `GOOGLE_DRIVE_TOKEN`. Photos go to My Drive > "TEC Student Reports" > one folder per student.
+3. Staff dashboard (`staff.html`): open a student > **Report this student** > reason (Not groomed well / Suspended with dates / Other with text), notes, take or choose a photo (resized on the phone before upload). The report stays in that student's history; the **Student reports** button lists all reports for the chosen filters. Suspended students show a red SUSPENDED badge in both dashboards while the suspension dates are active.
+4. Reports cannot be edited or deleted from the dashboards, so the history stays reliable.

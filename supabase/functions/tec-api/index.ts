@@ -118,7 +118,7 @@ const LIB_VIEW = new Set(['libOverview', 'libVisits', 'libLoans']);
 const LIB_ACTIONS = new Set(['whoami', 'libLookup', 'libVisit', 'libCheckout', ...LIB_VIEW]);
 /* Staff dashboard + attendance dashboard: admin, principal and every HOD / class incharge / other authority.
    Marking attendance (attSave) is checked again inside the handler: admin, HOD and class incharge only. */
-const DASH_ACTIONS = new Set(['whoami', 'dashMeta', 'dashStudents', 'dashStudentDetail', 'attClass', 'attSave']);
+const DASH_ACTIONS = new Set(['whoami', 'dashMeta', 'dashStudents', 'dashStudentDetail', 'attClass', 'attSave', 'repCreate', 'repList', 'repPhoto']);
 const USER_ROLES = ['staff', 'warden', 'principal', 'official', 'librarian', 'admin'];
 
 /* Login roles: which secret holds the password, and what the token allows. */
@@ -1285,11 +1285,12 @@ Deno.serve(async (req) => {
         }, 3000);
         const ids = new Set(students.map((s: any) => s.barcode_id));
         const inSet = (x: any) => ids.has(x.barcode_id);
-        const [rangeIn, focusLogs, marks, leaves] = await Promise.all([
+        const [rangeIn, focusLogs, marks, leaves, reps] = await Promise.all([
           fetchAll(() => flt(db.from('gate_logs').select('barcode_id,timestamp,scan_day,direction').eq('direction', 'IN').gte('scan_day', fromD).lte('scan_day', toD).order('timestamp').order('id'), 'log'), 60000),
           fetchAll(() => flt(db.from('gate_logs').select('barcode_id,timestamp,direction,gate').eq('scan_day', focusDay).order('timestamp').order('id'), 'log'), 20000),
           fetchAll(() => flt(db.from('attendance_marks').select('barcode_id,att_date,period,status').gte('att_date', fromD).lte('att_date', toD).order('att_date').order('id'), 'mark'), 60000),
           fetchAll(() => db.from('hostel_requests').select('id,barcode_id,request_type,status,from_at,to_at,reason').eq('request_type', 'LEAVE').in('status', LEAVE_OK).lt('from_at', istEnd(toD)).gt('to_at', istStart(fromD)).order('from_at').order('id'), 20000),
+          fetchAll(() => flt(db.from('student_reports').select('barcode_id,category,suspended_from,suspended_to').order('created_at').order('id'), 'mark'), 20000).catch(() => []),
         ]);
         /* late: first IN of each day, after 8:30 and not after 3:00 PM */
         const firstIn = new Map<string, any>();
@@ -1299,6 +1300,7 @@ Deno.serve(async (req) => {
         const focusBy = countBy(focusLogs.filter(inSet), (x: any) => x.barcode_id);
         const marksBy = countBy(marks.filter(inSet), (x: any) => x.barcode_id);
         const leaveBy = countBy(leaves.filter(inSet), (x: any) => x.barcode_id);
+        const repBy = countBy(reps.filter(inSet), (x: any) => x.barcode_id);
         return students.map((s: any) => {
           const myLogs = focusBy.get(s.barcode_id) || [];
           const fin = myLogs.find((x: any) => x.direction === 'IN'), last = myLogs[myLogs.length - 1];
@@ -1313,6 +1315,8 @@ Deno.serve(async (req) => {
           const longL = myLeaves.filter((r: any) => leaveDays(r) > LONG_LEAVE).sort((a: any, b: any) => leaveDays(b) - leaveDays(a))[0];
           const onLeave = myLeaves.find((r: any) => { const sp = leaveSpan(r); return sp.from <= focusDay && focusDay <= sp.to; });
           const mark = period ? mm.find((x: any) => x.att_date === focusDay && x.period === period) : null;
+          const myReps = repBy.get(s.barcode_id) || [];
+          const suspNow = myReps.some((r: any) => r.category === 'SUSPENDED' && r.suspended_from && r.suspended_from <= focusDay && (!r.suspended_to || r.suspended_to >= focusDay));
           const flags: string[] = [];
           if (longL) flags.push(`Leave ${leaveDays(longL)} days (${leaveSpan(longL).from} to ${leaveSpan(longL).to})`);
           if (best > LONG_LEAVE) flags.push(`Absent ${best} days in a row`);
@@ -1322,7 +1326,7 @@ Deno.serve(async (req) => {
             late: { count: lateDates.length, band: bandOf(lateDates.length) },
             att: { present: pres, od, absent: abs, total: mm.length, pct: mm.length ? Math.round(((pres + od) / mm.length) * 1000) / 10 : null },
             leaveToday: onLeave ? { from: leaveSpan(onLeave).from, to: leaveSpan(onLeave).to, reason: onLeave.reason || '' } : null,
-            longLeave: flags.length > 0, flags, mark: mark ? mark.status : '',
+            rep: { count: myReps.length, suspended: suspNow }, longLeave: flags.length > 0, flags, mark: mark ? mark.status : '',
           };
         });
       };
@@ -1365,12 +1369,75 @@ Deno.serve(async (req) => {
         return out({ ok: true, saved: rowsUp.length, cleared: clear.length });
       }
 
+
+      /* ---------- student reports (not groomed / suspended / other) with a photo on Google Drive ---------- */
+      const REP_CATS = ['NOT_GROOMED', 'SUSPENDED', 'OTHER'];
+      const driveCall = async (payload: Record<string, unknown>) => {
+        const u = Deno.env.get('GOOGLE_DRIVE_WEBAPP_URL'), t = Deno.env.get('GOOGLE_DRIVE_TOKEN');
+        if (!u || !t) throw new Error('Google Drive is not connected yet. Set GOOGLE_DRIVE_WEBAPP_URL and GOOGLE_DRIVE_TOKEN (see google-apps-script/drive-photos.gs).');
+        const res = await fetch(u, { method: 'POST', redirect: 'follow', headers: { 'content-type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ ...payload, token: t }), signal: AbortSignal.timeout(25000) });
+        const txt = await res.text(); let j: any; try { j = JSON.parse(txt); } catch { j = { ok: false, error: txt.slice(0, 200) }; }
+        if (!res.ok || j.ok === false) throw new Error(j.error || `Drive HTTP ${res.status}`);
+        return j;
+      };
+      const repView = (r: any) => ({ id: r.id, at: r.created_at, barcode: r.barcode_id, reg: r.register_no, name: r.student_name, dept: r.department, year: r.year, institution: r.institution, category: r.category, otherReason: r.other_reason || '', notes: r.notes || '', suspendedFrom: r.suspended_from || '', suspendedTo: r.suspended_to || '', hasPhoto: !!r.photo_file_id, by: r.reported_by_name || r.reported_by || '', role: r.reported_role || '' });
+
+      if (action === 'repCreate') {
+        const s = await studentFor(String(p.barcode || '')); if (!s) return out({ ok: false, message: 'Student not found.' });
+        const cat = String(p.category || '').toUpperCase(); if (!REP_CATS.includes(cat)) return out({ ok: false, message: 'Choose a reason.' });
+        const other = String(p.otherReason || '').trim().slice(0, 200), notes = String(p.notes || '').trim().slice(0, 1000);
+        if (cat === 'OTHER' && !other) return out({ ok: false, message: 'Write the reason for "Other".' });
+        let sf: string | null = null, st: string | null = null;
+        if (cat === 'SUSPENDED') {
+          sf = DATE_RE.test(String(p.suspendedFrom || '')) ? String(p.suspendedFrom) : today; st = DATE_RE.test(String(p.suspendedTo || '')) ? String(p.suspendedTo) : null;
+          if (st && st < sf) return out({ ok: false, message: 'Suspension end date is before the start date.' });
+        }
+        const id = 'RP-' + crypto.randomUUID().slice(0, 8).toUpperCase();
+        let fileId: string | null = null, fileUrl: string | null = null;
+        const photo = String(p.photo || '');
+        if (photo) {
+          const m = photo.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/);
+          if (!m) return out({ ok: false, message: 'The photo must be a JPEG, PNG or WebP image.' });
+          if (m[2].length > 3_500_000) return out({ ok: false, message: 'The photo is too large. Take it again.' });
+          try { const d = await driveCall({ action: 'savePhoto', folder: `${s.register_no} - ${s.student_name}`, name: `${id}.${m[1].split('/')[1].replace('jpeg', 'jpg')}`, mime: m[1], data: m[2] }); fileId = d.fileId; fileUrl = d.url || null; }
+          catch (e) { return out({ ok: false, message: 'Photo upload failed: ' + String((e as Error).message || e) + ' Nothing was saved; try again.' }); }
+        }
+        const row = { id, barcode_id: s.barcode_id, register_no: s.register_no, student_name: s.student_name, department: s.department, year: s.year, institution: s.institution, category: cat, other_reason: cat === 'OTHER' ? other : null, notes: notes || null, suspended_from: sf, suspended_to: st, photo_file_id: fileId, photo_url: fileUrl, reported_by: session.un || session.n, reported_by_name: session.n, reported_role: session.sp || session.r };
+        const { error } = await db.from('student_reports').insert(row);
+        if (error) return out({ ok: false, message: error.message + ' (Run supabase/migrations/202612210001_staff_dashboard.sql first.)' });
+        await audit(session.n, 'STUDENT_REPORT', s.barcode_id, { id, category: cat, photo: !!fileId });
+        return out({ ok: true, id });
+      }
+      if (action === 'repList') {
+        let rows: any[];
+        try {
+          rows = await fetchAll(() => {
+            let q = db.from('student_reports').select('*').order('created_at', { ascending: false }).order('id');
+            if (p.barcode) q = q.eq('barcode_id', String(p.barcode));
+            else q = flt(q, 'mark');
+            const c = str('category').toUpperCase(); if (REP_CATS.includes(c)) q = q.eq('category', c);
+            if (DATE_RE.test(str('fromDate', 10)) && !p.barcode) q = q.gte('created_at', istStart(fromD));
+            if (DATE_RE.test(str('toDate', 10)) && !p.barcode) q = q.lt('created_at', istEnd(toD));
+            const term = str('q').replace(/[%,()*]/g, ' ').trim(); if (term) q = q.or(`student_name.ilike.%${term}%,register_no.ilike.%${term}%`);
+            return q;
+          }, 2000);
+        } catch (e) { return out({ ok: false, message: String((e as Error).message || e) + ' (Run supabase/migrations/202612210001_staff_dashboard.sql first.)' }); }
+        return out({ ok: true, reports: rows.map(repView) });
+      }
+      if (action === 'repPhoto') {
+        const { data: r } = await db.from('student_reports').select('photo_file_id').eq('id', String(p.id || '')).maybeSingle();
+        if (!r?.photo_file_id) return out({ ok: false, message: 'No photo for this report.' });
+        try { const d = await driveCall({ action: 'getPhoto', fileId: r.photo_file_id }); return out({ ok: true, photo: `data:${d.mime || 'image/jpeg'};base64,${d.data}` }); }
+        catch (e) { return out({ ok: false, message: 'Could not load the photo from Google Drive: ' + String((e as Error).message || e) }); }
+      }
+
       if (action === 'dashStudentDetail') {
         const s = await studentFor(String(p.barcode || p.reg || '')); if (!s) return out({ ok: false, message: 'Student not found.' });
-        const [logs, marks, reqs] = await Promise.all([
+        const [logs, marks, reqs, reps] = await Promise.all([
           fetchAll(() => db.from('gate_logs').select('timestamp,scan_day,direction,gate,method,activity,reason').eq('barcode_id', s.barcode_id).gte('scan_day', fromD).lte('scan_day', toD).order('timestamp').order('id'), 20000),
           fetchAll(() => db.from('attendance_marks').select('att_date,period,status,marked_by_name').eq('barcode_id', s.barcode_id).gte('att_date', fromD).lte('att_date', toD).order('att_date').order('period'), 5000),
           fetchAll(() => db.from('hostel_requests').select('id,request_type,permission_scope,status,from_at,to_at,reason,decided_by').eq('barcode_id', s.barcode_id).lt('from_at', istEnd(toD)).gt('to_at', istStart(fromD)).order('from_at').order('id'), 2000),
+          fetchAll(() => db.from('student_reports').select('*').eq('barcode_id', s.barcode_id).order('created_at', { ascending: false }).order('id'), 500).catch(() => []),
         ]);
         const days: any[] = []; let lates = 0, came = 0;
         for (let d = toD; d >= fromD; d = addDays(d, -1)) {
@@ -1382,7 +1449,7 @@ Deno.serve(async (req) => {
             scans: sc.map((x: any) => ({ t: istTime(x.timestamp).slice(0, 5), dir: x.direction, gate: x.gate })), marks: mk.map((x: any) => ({ period: x.period, status: x.status })), leave: lv.map((r: any) => r.request_type + ' ' + leaveSpan(r).from + ' to ' + leaveSpan(r).to) });
         }
         const pres = marks.filter((x: any) => x.status === 'P').length, od = marks.filter((x: any) => x.status === 'OD').length;
-        return out({ ok: true, from: fromD, to: toD, student: { ...studentView(s), mobileMasked: mask(s.student_mobile), parentMasked: mask(s.parent_mobile) }, days,
+        return out({ ok: true, reports: reps.map(repView), from: fromD, to: toD, student: { ...studentView(s), mobileMasked: mask(s.student_mobile), parentMasked: mask(s.parent_mobile) }, days,
           summary: { daysCame: came, lateCount: lates, band: bandOf(lates), attPct: marks.length ? Math.round(((pres + od) / marks.length) * 1000) / 10 : null, marked: marks.length, absent: marks.filter((x: any) => x.status === 'A').length },
           requests: reqs.map((r: any) => ({ id: r.id, type: r.request_type, scope: r.permission_scope, status: r.status, from: r.from_at, to: r.to_at, days: leaveDays(r), reason: r.reason || '', by: r.decided_by || '' })) });
       }

@@ -19,7 +19,10 @@ button.b{padding:9px 13px;border-radius:8px;border:1px solid #bb005c;background:
 .sinfo{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:6px 14px;margin:8px 0}.sinfo div span{display:block;font-size:11px;color:#7a6571;font-weight:800}
 .day{border:1px solid #f1e3ea;border-radius:10px;padding:8px 10px;margin-top:6px}.day.late{border-color:#ffb066;background:#fff8f0}.day .h{display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-weight:800}
 .chip{display:inline-block;padding:2px 8px;border-radius:10px;font-size:12px;font-weight:700;margin:2px 3px 0 0;background:#f1e3ea}.chip.in{background:#d7f5df;color:#0f6b2d}.chip.out{background:#ffe8d2;color:#b24d00}
-.legend{display:flex;flex-wrap:wrap;gap:6px;align-items:center}[hidden]{display:none!important}
+.legend{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.rp{border:1px solid #f1c3d0;background:#fff7f9;border-radius:10px;padding:8px 10px;margin-top:6px}.rp .h{display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-weight:800}
+.rp img.ph{display:block;max-width:100%;max-height:340px;border-radius:8px;margin-top:6px}.b-sus{background:#c0002f;color:#fff}.b-gr{background:#ffe66d;color:#5a4500}.b-ot{background:#e8e3ff;color:#4a35b0}
+textarea{width:100%;padding:9px;border:1px solid #d9b9ca;border-radius:8px;font:inherit}.fgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;margin-top:8px}#pv{max-width:100%;max-height:260px;border-radius:8px;margin-top:6px}
+[hidden]{display:none!important}
 </style></head><body>
 <header><h1>🧑‍🏫 Staff Dashboard</h1><p>Student history · gate IN / OUT times · late arrivals · attendance · <a href="./">Home</a> · <a href="attendance-dashboard/">Attendance dashboard</a></p></header>
 <div class="wrap">
@@ -35,7 +38,7 @@ button.b{padding:9px 13px;border-radius:8px;border:1px solid #bb005c;background:
     <div><label>Gate times for day</label><input type="date" id="fDay"></div>
     <div><label>Sort</label><select id="fSort"><option value="reg">Register no</option><option value="late">Most late first</option><option value="att">Lowest attendance first</option><option value="flag">Flags first</option></select></div>
   </div>
-  <div class="bar"><button class="b" id="go">Show</button><button class="b alt" id="mine" hidden>My class</button><button class="b alt" id="csv">⬇ CSV</button><span class="small" id="count"></span><span style="flex:1"></span>
+  <div class="bar"><button class="b" id="go">Show</button><button class="b alt" id="mine" hidden>My class</button><button class="b alt" id="csv">⬇ CSV</button><button class="b alt" id="reps">🚩 Student reports</button><span class="small" id="count"></span><span style="flex:1"></span>
     <span class="legend small"><b>Late (count in range):</b> <span class="badge l-none">1-3</span> <span class="badge l-YELLOW">4 yellow</span> <span class="badge l-ORANGE">5-7 orange</span> <span class="badge l-RED">8+ red</span></span></div>
   <div id="msg"></div>
   <div class="tablewrap"><table><thead><tr><th>Reg no</th><th>Name</th><th>Dept</th><th>Year</th><th>Came (first IN)</th><th>Last scan</th><th>Late</th><th>Attendance</th><th>Notes</th></tr></thead><tbody id="tbody"></tbody></table></div>
@@ -48,7 +51,7 @@ const $ = id => document.getElementById(id), call = (a, x = {}) => TEC_SUPABASE_
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const f12 = t => { if (!t) return ''; const [h, m] = t.split(':').map(Number); return ((h % 12) || 12) + ':' + String(m).padStart(2, '0') + (h >= 12 ? ' PM' : ' AM'); };
 const fd = d => d ? new Date(d + 'T12:00:00Z').toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '';
-let META = null, ROWS = [], LAST = null;
+let META = null, ROWS = [], LAST = null, CUR = null, PHOTO = '';
 const norm = s => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
 function fill(sel, arr, all) { sel.innerHTML = '<option value="">' + all + '</option>' + arr.map(v => '<option>' + esc(v) + '</option>').join(''); }
 function pick(sel, want) { const o = [...sel.options].find(o => o.value && norm(o.value) === norm(want)); sel.value = o ? o.value : ''; return !!o; }
@@ -72,7 +75,7 @@ function render() {
     const came = s.day.firstIn ? '<span class="badge b-in">' + f12(s.day.firstIn) + '</span>' + (s.day.lateToday ? ' <span class="badge l-ORANGE">late</span>' : '') : (s.leaveToday ? '<span class="badge b-lv">On leave</span>' : '<span class="badge b-no">No scan</span>');
     const last = s.day.last ? '<span class="badge ' + (s.day.last.dir === 'IN' ? 'b-in' : 'b-out') + '">' + s.day.last.dir + ' ' + f12(s.day.last.time) + '</span>' : '';
     const att = s.att.total ? s.att.pct + '% <span class="small">(' + s.att.absent + ' abs / ' + s.att.total + ')</span>' : '<span class="small">not marked</span>';
-    const flags = s.flags.map(x => '<span class="badge b-flag">' + esc(x) + '</span>').join(' ');
+    const flags = (s.rep && s.rep.suspended ? '<span class="badge b-sus">SUSPENDED</span> ' : '') + (s.rep && s.rep.count ? '<span class="badge b-gr">🚩 ' + s.rep.count + ' report' + (s.rep.count > 1 ? 's' : '') + '</span> ' : '') + s.flags.map(x => '<span class="badge b-flag">' + esc(x) + '</span>').join(' ');
     return '<tr class="row" data-i="' + i + '"><td>' + esc(s.reg) + '</td><td><b>' + esc(s.name) + '</b></td><td>' + esc(s.dept) + '</td><td>' + esc(s.year) + '</td><td>' + came + '</td><td>' + last + '</td><td>' + lateBadge(s.late) + '</td><td>' + att + '</td><td>' + flags + '</td></tr>';
   }).join('') || '<tr><td colspan="9" class="small" style="padding:18px">No students for these filters.</td></tr>';
   [...$('tbody').querySelectorAll('tr.row')].forEach(tr => tr.onclick = () => detail(rows[Number(tr.dataset.i)]));
@@ -81,10 +84,11 @@ async function detail(s) {
   $('modal').innerHTML = '<div class="small">Loading ' + esc(s.name) + '…</div>'; $('mbg').classList.add('open');
   const r = await call('dashStudentDetail', { barcode: s.barcode, fromDate: $('fFrom').value, toDate: $('fTo').value });
   if (!r || !r.ok) { $('modal').innerHTML = '<div class="msg err">' + esc((r && r.message) || 'Failed') + '</div><button class="b alt" onclick="closeM()">Close</button>'; return; }
-  const st = r.student, sm = r.summary;
+  const st = r.student, sm = r.summary; CUR = { s, st };
   $('modal').innerHTML = '<div style="display:flex;gap:8px;align-items:center"><h2 style="flex:1">' + esc(st.name) + ' <span class="small">' + esc(st.reg) + '</span></h2><button class="b alt sm" onclick="closeM()">✕ Close</button></div>' +
     '<div class="sinfo"><div><span>Department</span>' + esc(st.dept) + '</div><div><span>Year</span>' + esc(st.year) + '</div><div><span>College</span>' + esc(st.inst) + '</div><div><span>Hostel</span>' + esc(st.hostel) + '</div><div><span>Student mobile</span>' + esc(st.mobileMasked) + '</div><div><span>Parent mobile</span>' + esc(st.parentMasked) + '</div></div>' +
     '<div class="sinfo"><div><span>Days came</span>' + sm.daysCame + '</div><div><span>Late days</span>' + lateBadge({ count: sm.lateCount, band: sm.band }) + '</div><div><span>Attendance</span>' + (sm.attPct == null ? 'not marked' : sm.attPct + '% (' + sm.absent + ' absent)') + '</div></div>' +
+    '<div class="bar"><button class="b" onclick="reportForm()">🚩 Report this student</button></div><div id="repBox">' + (r.reports.length ? '<h3 style="margin:6px 0 2px;color:#7d0040">Reports on this student (' + r.reports.length + ')</h3>' + r.reports.map(repCard).join('') : '') + '</div><div id="repForm"></div>' +
     (r.requests.length ? '<h3 style="margin:10px 0 2px;color:#7d0040">Leave / permission / outing</h3>' + r.requests.map(q => '<div class="day"><span class="badge b-lv">' + esc(q.type) + '</span> ' + esc(q.status) + ' · ' + new Date(q.from).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) + ' to ' + new Date(q.to).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) + (q.type === 'LEAVE' ? ' · ' + q.days + ' day(s)' : '') + (q.reason ? '<div class="small">' + esc(q.reason) + '</div>' : '') + '</div>').join('') : '') +
     '<h3 style="margin:10px 0 2px;color:#7d0040">Day by day · ' + fd(r.from) + ' to ' + fd(r.to) + '</h3>' +
     r.days.map(d => '<div class="day ' + (d.late ? 'late' : '') + '"><div class="h"><span>' + fd(d.date) + ' <span class="small">' + esc(d.weekday) + '</span></span>' +
@@ -92,6 +96,60 @@ async function detail(s) {
       d.marks.map(m => '<span class="badge ' + (m.status === 'A' ? 'b-flag' : 'b-in') + '">P' + m.period + ': ' + m.status + '</span>').join('') + d.leave.map(l => '<span class="badge b-lv">' + esc(l) + '</span>').join('') + '</div>' +
       (d.scans.length ? '<div>' + d.scans.map(x => '<span class="chip ' + (x.dir === 'IN' ? 'in' : 'out') + '">' + x.dir + ' ' + f12(x.t) + '</span>').join('') + '</div>' : '') + '</div>').join('');
 }
+
+/* ---------- student reports ---------- */
+const CAT = { NOT_GROOMED: ['b-gr', 'Not groomed well'], SUSPENDED: ['b-sus', 'Suspended'], OTHER: ['b-ot', 'Other'] };
+function repCard(x) {
+  const c = CAT[x.category] || ['b-ot', x.category];
+  return '<div class="rp"><div class="h"><span class="badge ' + c[0] + '">' + esc(c[1]) + '</span>' + (x.category === 'OTHER' ? '<span>' + esc(x.otherReason) + '</span>' : '') +
+    (x.category === 'SUSPENDED' ? '<span class="small">' + fd(x.suspendedFrom) + ' to ' + (x.suspendedTo ? fd(x.suspendedTo) : 'until further notice') + '</span>' : '') +
+    '<span class="small" style="margin-left:auto">' + new Date(x.at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' · by ' + esc(x.by) + '</span></div>' +
+    (x.notes ? '<div style="margin-top:4px">' + esc(x.notes) + '</div>' : '') +
+    (x.hasPhoto ? '<div><button class="b alt sm" style="margin-top:6px" onclick="showPhoto(this,\'' + esc(x.id) + '\')">📷 View photo</button></div>' : '') + '</div>';
+}
+async function showPhoto(btn, id) {
+  btn.disabled = true; btn.textContent = 'Loading photo…';
+  const r = await call('repPhoto', { id });
+  if (!r || !r.ok) { btn.disabled = false; btn.textContent = '📷 View photo'; alert((r && r.message) || 'Could not load the photo.'); return; }
+  const img = document.createElement('img'); img.className = 'ph'; img.src = r.photo; btn.replaceWith(img);
+}
+function reportForm() {
+  PHOTO = ''; const st = CUR.st;
+  $('repForm').innerHTML = '<div class="rp"><b>🚩 Report ' + esc(st.name) + '</b>' +
+    '<div class="fgrid"><div><label>Reason</label><select id="rCat"><option value="NOT_GROOMED">Not groomed well</option><option value="SUSPENDED">Suspended</option><option value="OTHER">Other reason</option></select></div>' +
+    '<div id="rOtherBox" hidden><label>Other reason *</label><input id="rOther" maxlength="200" placeholder="Write the reason"></div>' +
+    '<div id="rSusBox" hidden><label>Suspended from</label><input type="date" id="rSf"></div><div id="rSusBox2" hidden><label>Until (blank = further notice)</label><input type="date" id="rSt"></div></div>' +
+    '<label style="margin-top:8px">Notes</label><textarea id="rNotes" rows="3" maxlength="1000" placeholder="What happened?"></textarea>' +
+    '<label style="margin-top:8px">Photo (take now or choose)</label><input type="file" id="rFile" accept="image/*" capture="environment"><img id="pv" hidden alt="">' +
+    '<div class="bar"><button class="b" id="rSave">Save report</button><button class="b alt" onclick="document.getElementById(\'repForm\').innerHTML=\'\'">Cancel</button><span class="small" id="rMsg"></span></div></div>';
+  const sync = () => { const c = $('rCat').value; $('rOtherBox').hidden = c !== 'OTHER'; $('rSusBox').hidden = $('rSusBox2').hidden = c !== 'SUSPENDED'; }; $('rCat').onchange = sync; sync();
+  $('rSf').value = META.today;
+  $('rFile').onchange = async e => { const f = e.target.files[0]; if (!f) { PHOTO = ''; $('pv').hidden = true; return; } try { PHOTO = await shrink(f); $('pv').src = PHOTO; $('pv').hidden = false; } catch (_) { PHOTO = ''; $('rMsg').textContent = 'Could not read that photo.'; } };
+  $('rSave').onclick = saveReport; $('repForm').scrollIntoView({ behavior: 'smooth' });
+}
+function shrink(file) {   // resize to max 1280 px JPEG so uploads stay small
+  return new Promise((res, rej) => { const img = new Image(), u = URL.createObjectURL(file); img.onload = () => { const k = Math.min(1, 1280 / Math.max(img.width, img.height)), c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(u); res(c.toDataURL('image/jpeg', 0.78)); }; img.onerror = rej; img.src = u; });
+}
+async function saveReport() {
+  const cat = $('rCat').value; if (cat === 'OTHER' && !$('rOther').value.trim()) { $('rMsg').textContent = 'Write the reason.'; return; }
+  $('rSave').disabled = true; $('rMsg').textContent = PHOTO ? 'Uploading photo to Google Drive…' : 'Saving…';
+  const r = await call('repCreate', { barcode: CUR.s.barcode, category: cat, otherReason: $('rOther').value, notes: $('rNotes').value, suspendedFrom: $('rSf').value, suspendedTo: $('rSt').value, photo: PHOTO });
+  $('rSave').disabled = false;
+  if (!r || !r.ok) { $('rMsg').textContent = (r && r.message) || 'Could not save.'; return; }
+  const l = await call('repList', { barcode: CUR.s.barcode });
+  if (l && l.ok) $('repBox').innerHTML = '<h3 style="margin:6px 0 2px;color:#7d0040">Reports on this student (' + l.reports.length + ')</h3>' + l.reports.map(repCard).join('');
+  $('repForm').innerHTML = '<div class="msg" style="background:#d7f5df;color:#0f6b2d;font-weight:700">Report saved.</div>'; load();
+}
+$('reps').onclick = async () => {
+  $('modal').innerHTML = '<div class="small">Loading reports…</div>'; $('mbg').classList.add('open');
+  const f = filters(); f.category = window.REPCAT || '';
+  const r = await call('repList', f);
+  if (!r || !r.ok) { $('modal').innerHTML = '<div class="msg err">' + esc((r && r.message) || 'Failed') + '</div><button class="b alt" onclick="closeM()">Close</button>'; return; }
+  $('modal').innerHTML = '<div style="display:flex;gap:8px;align-items:center"><h2 style="flex:1">🚩 Student reports (' + r.reports.length + ')</h2><select id="rcf" style="width:auto"><option value="">All reasons</option><option value="NOT_GROOMED">Not groomed</option><option value="SUSPENDED">Suspended</option><option value="OTHER">Other</option></select><button class="b alt sm" onclick="closeM()">✕ Close</button></div>' +
+    '<div class="small">For the department / year / college and date range chosen above. Newest first.</div>' +
+    (r.reports.map(x => '<div style="margin-top:8px"><b>' + esc(x.name) + '</b> <span class="small">' + esc(x.reg) + ' · ' + esc(x.dept) + ' ' + esc(x.year) + '</span>' + repCard(x) + '</div>').join('') || '<p class="small">No reports.</p>');
+  $('rcf').value = window.REPCAT || ''; $('rcf').onchange = () => { window.REPCAT = $('rcf').value; $('reps').onclick(); };
+};
 function closeM() { $('mbg').classList.remove('open'); }
 $('mbg').onclick = e => { if (e.target === $('mbg')) closeM(); };
 $('csv').onclick = () => {

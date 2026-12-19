@@ -76,18 +76,35 @@ $('out').onclick = () => { ATT.clear(); location.reload(); };
 
 /* ---------- setup ---------- */
 function fill(sel, arr, first) { sel.innerHTML = '<option value="">' + first + '</option>' + arr.map(v => '<option>' + esc(v) + '</option>').join(''); }
-function pick(sel, want) { const o = [...sel.options].find(o => o.value && norm(o.value) === norm(want)); sel.value = o ? o.value : ''; return !!o; }
+/* Matches "2nd Year" = "II year" = "2" = "Second", and "AI&DS" = "AI & DS" = "ai-ds". */
+const YW = { i: '1', ii: '2', iii: '3', iv: '4', first: '1', second: '2', third: '3', fourth: '4', final: '4' };
+const yKey = s => { const t = norm(s), d = t.match(/\d+/); return d ? d[0] : (YW[t.replace(/\s*year.*$/, '').replace(/[^a-z]/g, '')] || t); };
+const dKey = s => norm(s).replace(/[^a-z0-9]/g, '');
+function pick(sel, want) { const key = sel.id === 'fYear' ? yKey : dKey; const o = [...sel.options].find(o => o.value && key(o.value) === key(want)); sel.value = o ? o.value : ''; return !!o; }
 async function init() {
-  const r = await call('dashMeta'); if (!r || !r.ok) { $('msg').innerHTML = '<div class="msg err">' + esc((r && r.message) || 'Could not load.') + '</div>'; return; }
+  $('msg').innerHTML = '<div class="msg">Loading class list…</div>';
+  const r = await call('dashMeta');
+  if (!r || !r.ok) {
+    let why = (r && r.message) || 'Could not load.';
+    if (/not supported|unknown action/i.test(why)) why += ' The server function (tec-api) is out of date. Redeploy it: supabase functions deploy tec-api';
+    $('msg').innerHTML = '<div class="msg err">' + esc(why) + ' <button class="b alt" id="retry" type="button">Try again</button></div>';
+    $('retry').onclick = init; return;
+  }
+  $('msg').innerHTML = '';
   META = r; const m = r.me;
   $('who').textContent = m.name + (m.position ? ' · ' + ({ CLASS_INCHARGE: 'Class incharge', HOD: 'HOD', OTHER: 'Authority' }[m.position] || m.position) + ' ' + [m.dept, m.year].filter(Boolean).join(' ') : ' · ' + m.role) + (m.canMark ? '' : ' · view only');
   fill($('fInst'), r.institutions, 'All colleges'); fill($('fDept'), r.departments, 'Choose'); fill($('fYear'), r.years, 'Choose');
+  if (!r.departments.length || !r.years.length) $('msg').innerHTML = '<div class="msg err">The server returned no departments / years, so the student list in Supabase is empty or its department / year columns are blank. Import the students first (see the checks in Supabase → SQL editor: select department, year, count(*) from students group by 1,2).</div>';
   $('fPeriod').innerHTML = Array.from({ length: 8 }, (_, i) => '<option value="' + (i + 1) + '">Hour ' + (i + 1) + '</option>').join('');
   $('fDate').value = r.today; $('fDate').max = r.today; $('fTo').value = r.today; $('fFrom').value = r.today.slice(0, 8) + '01';
-  if (m.position === 'CLASS_INCHARGE' || m.position === 'HOD') { $('mine').hidden = false; $('mine').textContent = m.position === 'HOD' ? 'My department' : 'My class'; mine(); load(); }
+  if (m.position === 'CLASS_INCHARGE' || m.position === 'HOD') { $('mine').hidden = false; $('mine').textContent = m.position === 'HOD' ? 'My department' : 'My class'; if (mine()) load(); }
 }
-function mine() { const m = META.me; pick($('fDept'), m.dept); if (m.position === 'CLASS_INCHARGE') pick($('fYear'), m.year); }
-$('mine').onclick = () => { mine(); load(); };
+function mine() {
+  const m = META.me, okD = pick($('fDept'), m.dept), okY = m.position === 'CLASS_INCHARGE' ? pick($('fYear'), m.year) : true;
+  if (!okD || !okY) { $('msg').innerHTML = '<div class="msg err">Your login is set to ' + esc([m.dept, m.position === 'CLASS_INCHARGE' ? m.year : ''].filter(Boolean).join(' · ')) + ', but that class is not in the student list. Choose the department and year below. The admin can correct your login in Users &amp; activity.</div>'; return false; }
+  return true;
+}
+$('mine').onclick = () => { if (mine()) load(); };
 document.querySelectorAll('.tab').forEach(t => t.onclick = () => {
   VIEW = t.dataset.v; document.querySelectorAll('.tab').forEach(x => x.classList.toggle('on', x === t));
   $('markView').hidden = VIEW !== 'mark'; $('reportView').hidden = VIEW !== 'report';
@@ -123,7 +140,7 @@ function renderMark(r) {
     const fl = (s.rep && s.rep.suspended ? '<span class="badge b-sus">SUSPENDED</span>' : '') + s.flags.map(x => '<span class="badge b-flag">' + esc(x) + '</span>').join('');
     return '<div class="st ' + s.cur + '" data-i="' + i + '"><div><div class="nm">' + esc(s.name) + ' <span class="small">' + esc(s.reg) + '</span></div><div class="meta">' + gate + lateBadge(s.late) + fl + '</div></div>' +
       '<div class="seg">' + ['P', 'A', 'OD'].map(k => '<button class="' + k + (s.cur === k ? ' on' : '') + '" data-k="' + k + '"' + (can ? '' : ' disabled') + '>' + k + '</button>').join('') + '</div></div>';
-  }).join('') || '<div class="small">No students found.</div>';
+  }).join('') || '<div class="small">No students found for this college / department / year. Try “All colleges”.</div>';
   [...$('list').querySelectorAll('.st')].forEach(el => el.querySelectorAll('button').forEach(b => b.onclick = () => { const s = ROWS[Number(el.dataset.i)]; s.cur = s.cur === b.dataset.k ? '' : b.dataset.k; DIRTY = true; paint(el, s); count(); }));
   count();
 }

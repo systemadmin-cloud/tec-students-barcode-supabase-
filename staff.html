@@ -38,7 +38,7 @@ textarea{width:100%;padding:9px;border:1px solid #d9b9ca;border-radius:8px;font:
     <div><label>Gate times for day</label><input type="date" id="fDay"></div>
     <div><label>Sort</label><select id="fSort"><option value="reg">Register no</option><option value="late">Most late first</option><option value="att">Lowest attendance first</option><option value="flag">Flags first</option></select></div>
   </div>
-  <div class="bar"><button class="b" id="go">Show</button><button class="b alt" id="mine" hidden>My class</button><button class="b alt" id="csv">⬇ CSV</button><button class="b alt" id="reps">🚩 Student reports</button><span class="small" id="count"></span><span style="flex:1"></span>
+  <div class="bar"><button class="b" id="go">Show</button><button class="b alt" id="mine" hidden>My class</button><button class="b alt" id="csv">⬇ CSV</button><button class="b" id="inst" style="background:#c0002f;border-color:#c0002f">⚡ Instant report</button><button class="b alt" id="reps">🚩 Student reports</button><span class="small" id="count"></span><span style="flex:1"></span>
     <span class="legend small"><b>Late (count in range):</b> <span class="badge l-none">1-3</span> <span class="badge l-YELLOW">4 yellow</span> <span class="badge l-ORANGE">5-7 orange</span> <span class="badge l-RED">8+ red</span></span></div>
   <div id="msg"></div>
   <div class="tablewrap"><table><thead><tr><th>Reg no</th><th>Name</th><th>Dept</th><th>Year</th><th>Came (first IN)</th><th>Last scan</th><th>Late</th><th>Attendance</th><th>Notes</th></tr></thead><tbody id="tbody"></tbody></table></div>
@@ -138,7 +138,7 @@ async function saveReport() {
   if (!r || !r.ok) { $('rMsg').textContent = (r && r.message) || 'Could not save.'; return; }
   const l = await call('repList', { barcode: CUR.s.barcode });
   if (l && l.ok) $('repBox').innerHTML = '<h3 style="margin:6px 0 2px;color:#7d0040">Reports on this student (' + l.reports.length + ')</h3>' + l.reports.map(repCard).join('');
-  $('repForm').innerHTML = '<div class="msg" style="background:#d7f5df;color:#0f6b2d;font-weight:700">Report saved.</div>'; load();
+  $('repForm').innerHTML = '<div class="msg" style="background:#d7f5df;color:#0f6b2d;font-weight:700">Report saved.</div>' + (window.INSTANT ? '<button class="b" onclick="instant()">⚡ Next student</button>' : ''); load();
 }
 $('reps').onclick = async () => {
   $('modal').innerHTML = '<div class="small">Loading reports…</div>'; $('mbg').classList.add('open');
@@ -150,7 +150,40 @@ $('reps').onclick = async () => {
     (r.reports.map(x => '<div style="margin-top:8px"><b>' + esc(x.name) + '</b> <span class="small">' + esc(x.reg) + ' · ' + esc(x.dept) + ' ' + esc(x.year) + '</span>' + repCard(x) + '</div>').join('') || '<p class="small">No reports.</p>');
   $('rcf').value = window.REPCAT || ''; $('rcf').onchange = () => { window.REPCAT = $('rcf').value; $('reps').onclick(); };
 };
-function closeM() { $('mbg').classList.remove('open'); }
+
+/* ---------- instant report: scan the ID, details appear, report straight away ---------- */
+function instant() {
+  PHOTO = ''; CUR = null; $('mbg').classList.add('open');
+  $('modal').innerHTML = '<div style="display:flex;gap:8px;align-items:center"><h2 style="flex:1">⚡ Instant report</h2><button class="b alt sm" onclick="stopCam();closeM()">✕ Close</button></div>' +
+    '<label>Scan the student ID barcode (or type the register number and press Enter)</label><div style="display:flex;gap:8px"><input id="iScan" autocomplete="off" placeholder="Scan here…" style="font-size:18px"><button class="b" id="iGo">Find</button><button class="b alt" id="iCam" hidden>📷</button></div>' +
+    '<video id="iVid" playsinline muted hidden style="width:100%;max-height:260px;border-radius:10px;margin-top:8px;background:#000"></video><div id="iMsg" class="small" style="margin-top:6px"></div><div id="iStu"></div><div id="repForm"></div>';
+  const go = async () => {
+    const code = $('iScan').value.trim(); if (!code) return; stopCam();
+    $('iMsg').textContent = 'Searching…'; $('iStu').innerHTML = ''; $('repForm').innerHTML = '';
+    const r = await call('dashFind', { code });
+    if (!r || !r.ok) { $('iMsg').innerHTML = '<span style="color:#a40027;font-weight:700">' + esc((r && r.message) || 'Not found.') + '</span>'; $('iScan').select(); return; }
+    const st = r.student; CUR = { s: { barcode: st.barcode }, st }; $('iMsg').textContent = ''; $('iScan').value = '';
+    $('iStu').innerHTML = '<div class="rp" style="background:#f7fbf8;border-color:#bfe3c9;margin-top:8px"><div class="h"><span style="font-size:17px">' + esc(st.name) + '</span><span class="small">' + esc(st.reg) + '</span>' + (r.reports ? '<span class="badge b-gr">🚩 ' + r.reports + ' earlier report' + (r.reports > 1 ? 's' : '') + '</span>' : '') + '</div>' +
+      '<div class="sinfo"><div><span>Department</span>' + esc(st.dept) + '</div><div><span>Year</span>' + esc(st.year) + '</div><div><span>College</span>' + esc(st.inst) + '</div><div><span>Hostel</span>' + esc(st.hostel) + '</div></div>' +
+      '<button class="b" onclick="reportForm()">🚩 Report student</button></div><div id="repBox"></div>';
+    reportForm();
+  };
+  $('iGo').onclick = go; $('iScan').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); go(); } };
+  if ('BarcodeDetector' in window && navigator.mediaDevices) { $('iCam').hidden = false; $('iCam').onclick = camScan; }
+  setTimeout(() => $('iScan').focus(), 50); window.INSTANT = true;
+}
+let CAM = null;
+function stopCam() { if (CAM) { CAM.stop = true; try { CAM.stream.getTracks().forEach(t => t.stop()); } catch (_) {} CAM = null; } const v = $('iVid'); if (v) v.hidden = true; }
+async function camScan() {
+  if (CAM) { stopCam(); return; }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } }), v = $('iVid'); v.srcObject = stream; v.hidden = false; await v.play();
+    const det = new BarcodeDetector(); CAM = { stream, stop: false };
+    const tick = async () => { if (!CAM || CAM.stop) return; try { const b = await det.detect(v); if (b.length) { $('iScan').value = b[0].rawValue; $('iGo').click(); return; } } catch (_) {} setTimeout(tick, 250); }; tick();
+  } catch (_) { $('iMsg').textContent = 'Camera not available. Use the scanner or type the register number.'; }
+}
+$('inst').onclick = instant;
+function closeM() { stopCam(); window.INSTANT = false; $('mbg').classList.remove('open'); }
 $('mbg').onclick = e => { if (e.target === $('mbg')) closeM(); };
 $('csv').onclick = () => {
   if (!LAST) return; const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';

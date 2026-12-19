@@ -118,7 +118,7 @@ const LIB_VIEW = new Set(['libOverview', 'libVisits', 'libLoans']);
 const LIB_ACTIONS = new Set(['whoami', 'libLookup', 'libVisit', 'libCheckout', ...LIB_VIEW]);
 /* Staff dashboard + attendance dashboard: admin, principal and every HOD / class incharge / other authority.
    Marking attendance (attSave) is checked again inside the handler: admin, HOD and class incharge only. */
-const DASH_ACTIONS = new Set(['whoami', 'dashMeta', 'dashStudents', 'dashStudentDetail', 'attClass', 'attSave', 'repCreate', 'repList', 'repPhoto']);
+const DASH_ACTIONS = new Set(['whoami', 'dashMeta', 'dashStudents', 'dashStudentDetail', 'attClass', 'attSave', 'repCreate', 'repList', 'repPhoto', 'dashFind']);
 const USER_ROLES = ['staff', 'warden', 'principal', 'official', 'librarian', 'admin'];
 
 /* Login roles: which secret holds the password, and what the token allows. */
@@ -1431,6 +1431,11 @@ Deno.serve(async (req) => {
         catch (e) { return out({ ok: false, message: 'Could not load the photo from Google Drive: ' + String((e as Error).message || e) }); }
       }
 
+      if (action === 'dashFind') {   // instant lookup by barcode / register number for the Instant report screen
+        const s = await studentFor(String(p.code || '')); if (!s) return out({ ok: false, found: false, message: 'Student not found.' });
+        let n = 0; try { n = (await db.from('student_reports').select('id', { count: 'exact', head: true }).eq('barcode_id', s.barcode_id)).count || 0; } catch (_) { /* table missing */ }
+        return out({ ok: true, student: studentView(s), reports: n });
+      }
       if (action === 'dashStudentDetail') {
         const s = await studentFor(String(p.barcode || p.reg || '')); if (!s) return out({ ok: false, message: 'Student not found.' });
         const [logs, marks, reqs, reps] = await Promise.all([

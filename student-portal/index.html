@@ -25,6 +25,8 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--brand);b
 .npanel{position:fixed;right:8px;top:62px;width:min(380px,calc(100vw - 16px));max-height:72vh;overflow:auto;background:#fff;border:1px solid var(--line);border-radius:14px;box-shadow:0 14px 40px rgba(125,0,64,.3);z-index:100}
 .npanel h3{margin:0;padding:12px 14px;border-bottom:1px solid #f1e3ea;color:var(--dark);display:flex;justify-content:space-between;align-items:center;font-size:15px}
 .ni{padding:10px 14px;border-bottom:1px solid #f6ecf1}.ni.un{background:#fff6fa;border-left:4px solid var(--brand)}.ni b{display:block}.ni span{color:var(--muted);font-size:12px}
+#pbg{position:fixed;inset:0;background:rgba(45,10,29,.6);display:none;align-items:center;justify-content:center;padding:16px;z-index:300}#pbg.open{display:flex}
+#pbox{background:#fff;border-radius:18px;max-width:380px;width:100%;padding:22px 20px;text-align:center;box-shadow:0 30px 80px rgba(45,10,29,.45)}#pbox .ic{font-size:44px}#pbox h2{margin:6px 0;color:var(--dark);font-size:20px}#pbox p{margin:0 0 6px;color:#4b3340;line-height:1.5}
 #toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--plum);color:#fff;padding:12px 18px;border-radius:12px;font-weight:700;z-index:200;display:none;max-width:92vw}
 .small{font-size:12px;color:var(--muted)}[hidden]{display:none!important}
 </style></head><body>
@@ -45,6 +47,8 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--brand);b
   <div class="wrap">
     <div class="box hero" id="hero"></div>
     <div class="box"><h2>New request</h2>
+      <div class="seg" id="scopeSeg" style="grid-template-columns:1fr 1fr;margin-bottom:10px"><button data-sc="HOSTEL" class="on">🏠 Hostel permission</button><button data-sc="COLLEGE">🏫 College permission</button></div>
+      <div class="msg info" id="routeBox" style="margin:0 0 10px;font-weight:600;font-size:13px"></div>
       <div class="seg" id="typeSeg"><button data-t="LEAVE" class="on">🏠 Leave</button><button data-t="OUTING">🚶 Outing</button><button data-t="PERMISSION">📝 Permission</button></div>
       <div class="small" id="typeHelp" style="margin-top:8px"></div>
       <form id="reqForm">
@@ -58,6 +62,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--brand);b
     <div class="box"><h2>My requests</h2><div id="list"><div class="small">Loading…</div></div></div>
   </div>
 </div>
+<div id="pbg" role="dialog" aria-modal="true"><div id="pbox"><div class="ic">🔔</div><h2 id="pTitle">Allow notifications</h2><p id="pText"></p><button class="btn" id="pYes">Allow notifications</button><button class="btn alt" id="pNo" style="margin-top:8px">Not now</button></div></div>
 <div id="toast"></div>
 <script src="config.js"></script><script src="api.js"></script><script src="push-client.js"></script>
 <script>
@@ -71,7 +76,7 @@ const CATS = { LEAVE: ['Home visit', 'Medical', 'Family function', 'Emergency', 
 const HELP = { LEAVE: 'Going home or away for one or more days.', OUTING: 'Going out and coming back on the same day.', PERMISSION: 'Special permission (early leave, late entry, hospital, event...). Up to 24 hours.' };
 const istNow = (addH = 0) => new Date(Date.now() + 5.5 * 3600e3 + addH * 3600e3).toISOString().slice(0, 16);
 const toISO = v => new Date(v + ':00+05:30').toISOString();
-let DAY = false, TYPE = 'LEAVE', lastUnread = null, REQS = [];
+let DAY = false, SCOPE = 'HOSTEL', ROUTE = null, CHAIN = false, TYPE = 'LEAVE', lastUnread = null, REQS = [];
 function msg(id, t, c) { $(id).innerHTML = t ? `<div class="msg ${c}">${esc(t)}</div>` : ''; }
 function toast(t) { const e = $('toast'); e.textContent = t; e.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => e.style.display = 'none', 5000); }
 
@@ -85,17 +90,30 @@ $('actForm').onsubmit = async e => { e.preventDefault(); $('aGo').disabled = tru
 /* ----- request form ----- */
 function setType(t) {
   TYPE = t; [...$('typeSeg').children].forEach(b => b.classList.toggle('on', b.dataset.t === t));
-  $('rCat').innerHTML = (DAY ? DCATS : CATS)[t].map(c => `<option>${c}</option>`).join(''); $('typeHelp').textContent = HELP[t];
-  $('destBox').hidden = t === 'PERMISSION'; $('rFrom').value = istNow(t === 'LEAVE' ? 1 : 0.5); $('rTo').value = istNow(t === 'LEAVE' ? 49 : t === 'OUTING' ? 5 : 3); dur();
+  $('rCat').innerHTML = (SCOPE === 'COLLEGE' ? DCATS : CATS)[t].map(c => `<option>${c}</option>`).join(''); $('typeHelp').textContent = (SCOPE === 'COLLEGE' ? 'During college hours. ' : '') + HELP[t];
+  $('destBox').hidden = t === 'PERMISSION'; $('destBox').querySelector('label').textContent = SCOPE === 'COLLEGE' ? 'Destination (optional)' : 'Destination'; $('rFrom').value = istNow(t === 'LEAVE' ? 1 : 0.5); $('rTo').value = istNow(t === 'LEAVE' ? 49 : t === 'OUTING' ? 5 : 3); dur();
 }
+const LV = [['CLASS_INCHARGE', 'ci', 'Class incharge'], ['HOD', 'hod', 'HOD'], ['PRINCIPAL', 'principal', 'Principal']];
+function routeText() {
+  if (SCOPE === 'HOSTEL') return '➡️ Goes to: Hostel warden';
+  if (!ROUTE) return '➡️ Goes to: Class incharge → HOD → Principal';
+  const parts = LV.filter(l => (ROUTE[l[1]] || []).length).map(l => `${l[2]}: ${ROUTE[l[1]].join(', ')}`);
+  return '➡️ Goes to: ' + (parts.join(' → ') || 'office (no approver assigned yet)') + (CHAIN ? '. Every level must approve one after another.' : '. Each level can approve directly or send it on.');
+}
+function setScope(sc) {
+  SCOPE = DAY ? 'COLLEGE' : sc; [...$('scopeSeg').children].forEach(b => b.classList.toggle('on', b.dataset.sc === SCOPE));
+  $('scopeSeg').hidden = DAY; $('typeSeg').querySelector('[data-t=OUTING]').hidden = SCOPE === 'COLLEGE';
+  $('routeBox').textContent = routeText(); setType(SCOPE === 'COLLEGE' && TYPE === 'OUTING' ? 'LEAVE' : TYPE);
+}
+$('scopeSeg').onclick = e => { const b = e.target.closest('[data-sc]'); if (b) setScope(b.dataset.sc); };
 $('typeSeg').onclick = e => { const b = e.target.closest('[data-t]'); if (b) setType(b.dataset.t); };
 function dur() { const a = Date.parse(toISO($('rFrom').value || istNow())), b = Date.parse(toISO($('rTo').value || istNow())); const h = (b - a) / 3600e3; $('dur').textContent = h > 0 ? 'Duration: ' + (h >= 24 ? (h / 24).toFixed(1).replace('.0', '') + ' day(s)' : h.toFixed(1).replace('.0', '') + ' hour(s)') : ''; }
 $('rFrom').onchange = $('rTo').onchange = dur;
 $('reqForm').onsubmit = async e => {
   e.preventDefault(); $('rGo').disabled = true; msg('reqMsg');
-  const r = await api({ action: 'studentApply', type: TYPE, category: $('rCat').value, from: toISO($('rFrom').value), to: toISO($('rTo').value), destination: $('rDest').value.trim(), reason: $('rReason').value.trim(), parentInformed: $('rParent').checked });
+  const r = await api({ action: 'studentApply', scope: SCOPE, type: TYPE, category: $('rCat').value, from: toISO($('rFrom').value), to: toISO($('rTo').value), destination: $('rDest').value.trim(), reason: $('rReason').value.trim(), parentInformed: $('rParent').checked });
   $('rGo').disabled = false; if (!r.ok) return msg('reqMsg', r.message, 'err');
-  msg('reqMsg', 'Request sent. The warden has been notified.', 'ok'); $('rReason').value = ''; $('rDest').value = ''; refresh();
+  msg('reqMsg', r.warn ? 'Request sent. ' + r.warn : SCOPE === 'COLLEGE' ? 'Request sent. Your class incharge / HOD has been notified.' : 'Request sent. The warden has been notified.', r.warn ? 'info' : 'ok'); $('rReason').value = ''; $('rDest').value = ''; refresh();
 };
 
 /* ----- dashboard ----- */
@@ -104,19 +122,31 @@ function hero(active) {
   let cls = '', h;
   if (out) { cls = out.overdue ? 'red' : 'out'; h = `<b>${out.overdue ? '⚠️ Return overdue' : '🚪 You are out'}</b><div class="small">${TL[out.type]} · return by ${fmt(out.to)}</div>`; }
   else if (ap.length) { cls = ''; h = `<b>✅ ${TL[ap[0].type]} approved</b><div class="small">${fmt(ap[0].from)} to ${fmt(ap[0].to)}. Show your ID at the gate.</div>`; }
-  else if (pe.length) { cls = 'pend'; h = `<b>⏳ ${pe.length} request(s) waiting</b><div class="small">You will get a notification when the warden decides.</div>`; }
+  else if (pe.length) { cls = 'pend'; h = `<b>⏳ ${pe.length} request(s) waiting</b><div class="small">${esc(waitText(pe[0]))} You will get a notification when it is decided.</div>`; }
   else h = DAY ? '<b>🎓 No active request</b><div class="small">Apply below when you need leave or permission.</div>' : '<b>🏠 You are in the hostel</b><div class="small">No active request.</div>';
   $('hero').className = 'box hero ' + cls; $('hero').innerHTML = h;
 }
+const waitText = r => { if (r.scope !== 'COLLEGE') return 'Waiting for the warden.'; const l = LV.find(x => x[0] === r.stage); const n = l && r.route ? (r.route[l[1]] || []).join(', ') : ''; return l ? `Waiting for ${l[2]}${n ? ' (' + n + ')' : ''}.` : ''; };
+function trail(r) {
+  if (r.scope !== 'COLLEGE') return `<div class="s">🏠 Hostel permission${r.decidedBy ? '' : ' · waiting for the warden'}</div>`;
+  const ap = r.approvals || [];
+  return '<div class="s" style="margin-top:6px">🏫 College permission</div>' + LV.map(l => {
+    const names = (r.route && r.route[l[1]]) || [], a = ap.filter(x => x.level === l[0]).pop();
+    if (!names.length && !a) return '';
+    const st = a ? (a.action === 'REJECTED' ? '❌ Rejected' : '✅ Approved') + ' by ' + esc(a.by) : r.status === 'PENDING' && r.stage === l[0] ? '⏳ Waiting' : r.status === 'APPROVED' ? '— not needed' : '○';
+    return `<div class="s">${st.startsWith('⏳') ? '<b>' : ''}${l[2]}${names.length ? ' (' + esc(names.join(', ')) + ')' : ''}: ${st}${st.startsWith('⏳') ? '</b>' : ''}</div>`;
+  }).join('');
+}
 function listHtml() {
-  $('list').innerHTML = REQS.map(r => { const st = SB[r.overdue ? 'OVERDUE' : r.status] || ['b-no', r.status]; return `<div class="req"><div class="h"><b>${TL[r.type]}${r.category ? ' · ' + esc(r.category) : ''}</b><span class="badge ${st[0]}">${st[1]}</span></div><div class="s">${fmt(r.from)} → ${fmt(r.to)}${r.destination ? ' · 📍 ' + esc(r.destination) : ''}</div><div class="s">${esc(r.reason)}</div>${r.decidedBy ? `<div class="s">By ${esc(r.decidedBy)} · ${fmt(r.decisionAt)}${r.remarks ? ' — “' + esc(r.remarks) + '”' : ''}</div>` : ''}${r.actualOut ? `<div class="s">Out ${fmt(r.actualOut)}${r.actualIn ? ' · In ' + fmt(r.actualIn) : ''}</div>` : ''}${['PENDING', 'APPROVED'].includes(r.status) ? `<div style="margin-top:8px"><button class="btn sm alt" data-c="${esc(r.id)}">Cancel request</button></div>` : ''}</div>`; }).join('') || '<div class="small">No requests yet.</div>';
+  $('list').innerHTML = REQS.map(r => { const st = SB[r.overdue ? 'OVERDUE' : r.status] || ['b-no', r.status]; return `<div class="req"><div class="h"><b>${TL[r.type]}${r.category ? ' · ' + esc(r.category) : ''}</b><span class="badge ${st[0]}">${st[1]}</span></div><div class="s">${fmt(r.from)} → ${fmt(r.to)}${r.destination ? ' · 📍 ' + esc(r.destination) : ''}</div><div class="s">${esc(r.reason)}</div>${trail(r)}${r.decidedBy ? `<div class="s">By ${esc(r.decidedBy)} · ${fmt(r.decisionAt)}${r.remarks ? ' — “' + esc(r.remarks) + '”' : ''}</div>` : ''}${r.actualOut ? `<div class="s">Out ${fmt(r.actualOut)}${r.actualIn ? ' · In ' + fmt(r.actualIn) : ''}</div>` : ''}${['PENDING', 'APPROVED'].includes(r.status) ? `<div style="margin-top:8px"><button class="btn sm alt" data-c="${esc(r.id)}">Cancel request</button></div>` : ''}</div>`; }).join('') || '<div class="small">No requests yet.</div>';
 }
 $('list').onclick = async e => { const b = e.target.closest('[data-c]'); if (!b || !confirm('Cancel this request?')) return; b.disabled = true; const r = await api({ action: 'studentCancel', requestId: b.dataset.c }); toast(r.ok ? 'Request cancelled.' : r.message); refresh(); };
 async function refresh() {
   const [me, rq] = await Promise.all([api({ action: 'studentMe' }), api({ action: 'studentRequests' })]);
   if (me.ok) {
     const d = me.student.type === 'DAY_SCHOLAR';
-    if (d !== DAY) { DAY = d; $('typeSeg').querySelector('[data-t=OUTING]').hidden = d; setType(d && TYPE === 'OUTING' ? 'LEAVE' : TYPE); }
+    ROUTE = me.route; CHAIN = !!me.chain;
+    if (d !== DAY) { DAY = d; setScope(d ? 'COLLEGE' : SCOPE); } else $('routeBox').textContent = routeText();
     $('hName').textContent = me.student.name; $('hSub').textContent = `${me.student.reg} · ${me.student.dept} · ${me.student.year} · ${d ? 'Day scholar' : 'Hostel'}`; hero(me.active); count(me.unread);
   }
   if (rq.ok) { REQS = rq.requests; listHtml(); }
@@ -156,5 +186,28 @@ $('pushBtn').onclick = async () => {
   pushUi();
 };
 
-if (STU.load()) { $('authView').hidden = true; $('appView').hidden = false; setType('LEAVE'); refresh(); poll(); pushUi(); }
+/* ----- ask for notification permission as soon as the site opens ----- */
+const standalone = () => navigator.standalone || (window.matchMedia && matchMedia('(display-mode: standalone)').matches);
+const snoozed = () => Date.now() < Number(localStorage.getItem('tecPushSnooze') || 0);
+function askBox(title, text, yesLabel, onYes) {
+  $('pTitle').textContent = title; $('pText').textContent = text; $('pYes').textContent = yesLabel; $('pYes').hidden = !onYes; $('pNo').textContent = onYes ? 'Not now' : 'OK';
+  $('pbg').classList.add('open');
+  $('pYes').onclick = async () => { $('pbg').classList.remove('open'); if (onYes) await onYes(); };
+  $('pNo').onclick = () => { localStorage.setItem('tecPushSnooze', String(Date.now() + 6 * 3600e3)); $('pbg').classList.remove('open'); };
+}
+async function askPush() {
+  try {
+    const s = await TEC_PUSH.state(SW), logged = !!STU.load();
+    if (s === 'unsupported') { if (/iphone|ipad/i.test(navigator.userAgent) && !standalone() && !snoozed()) askBox('Get alerts on your iPhone', 'Tap the Share button, choose "Add to Home Screen", then open TEC Hostel from the Home Screen icon and allow notifications.', '', null); return; }
+    if (s === 'denied') return;
+    if (Notification.permission === 'granted') { if (logged && s === 'off') { await TEC_PUSH.enable(api, SW); pushUi(); } return; }
+    if (snoozed()) return;
+    askBox('Allow notifications', 'Get an instant alert on this phone when your leave, permission or outing request is approved or rejected, even when the app is closed.', 'Allow notifications', async () => {
+      if (logged) { const r = await TEC_PUSH.enable(api, SW); toast(r.ok ? '🔔 Alerts are on.' : r.message); pushUi(); }
+      else { const p = await Notification.requestPermission(); toast(p === 'granted' ? '🔔 Allowed. Login to finish turning alerts on.' : 'Notifications were not allowed.'); }
+    });
+  } catch (_) {}
+}
+if (STU.load()) { $('authView').hidden = true; $('appView').hidden = false; setScope('HOSTEL'); refresh(); poll(); pushUi(); }
+setTimeout(askPush, 600);
 </script></body></html>

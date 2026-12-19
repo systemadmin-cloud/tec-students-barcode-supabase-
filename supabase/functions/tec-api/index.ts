@@ -54,7 +54,7 @@ async function safeEqual(a: string, b: string) {
   for (let i = 0; i < Math.min(x.length, y.length); i++) d |= x.charCodeAt(i) ^ y.charCodeAt(i);
   return d === 0;
 }
-type Session = { r: 'admin' | 'staff' | 'warden' | 'principal' | 'official' | 'librarian' | 'student'; n: string; e: number; s?: 'ALL' | 'BOYS' | 'GIRLS'; u?: string; un?: string; v?: number; b?: string; cd?: boolean };
+type Session = { r: 'admin' | 'staff' | 'warden' | 'principal' | 'official' | 'librarian' | 'student'; n: string; e: number; s?: 'ALL' | 'BOYS' | 'GIRLS'; u?: string; un?: string; v?: number; b?: string; cd?: boolean; sp?: string; dp?: string; yr?: string };
 async function issueToken(s: Session, secret: string) {
   const body = b64uStr(JSON.stringify(s));
   return body + '.' + (await hmac(secret, body));
@@ -112,7 +112,7 @@ const WARDEN_ACTIONS = new Set(['whoami', 'wardenDashboard', 'listWardenRemarks'
 
 /* Hostel monitoring (warden, principal, other authorities) and the student portal. */
 const NOTIF_ACTIONS = ['notifCount', 'notifList', 'notifSeen', 'pushSubscribe', 'pushUnsubscribe'];
-const HOSTEL_ACTIONS = new Set(['whoami', 'hostelOverview', 'hostelRequests', 'hostelMovements', 'hostelDecide', 'hostelSetStudentPassword', ...NOTIF_ACTIONS]);
+const HOSTEL_ACTIONS = new Set(['whoami', 'getApproval', 'hostelOverview', 'hostelRequests', 'hostelMovements', 'hostelDecide', 'hostelSetStudentPassword', ...NOTIF_ACTIONS]);
 const STUDENT_ACTIONS = new Set(['studentMe', 'studentRequests', 'studentApply', 'studentCancel', 'studentChangePassword', ...NOTIF_ACTIONS]);
 const LIB_VIEW = new Set(['libOverview', 'libVisits', 'libLoans']);
 const LIB_ACTIONS = new Set(['whoami', 'libLookup', 'libVisit', 'libCheckout', ...LIB_VIEW]);
@@ -193,7 +193,7 @@ Deno.serve(async (req) => {
       }
       if (!u.enabled) return out({ ok: false, code: 'DISABLED', message: 'This account is disabled. Please contact the admin.' }, 403);
       await db.from('app_users').update({ failed_count: 0, locked_until: null, last_login_at: nowISO() }).eq('id', u.id);
-      const session: Session = { r: u.role, n: u.display_name, e: Date.now() + SESSION_MS, u: u.id, un: u.username, v: u.token_version, cd: !!u.can_decide, ...(u.role === 'warden' ? { s: u.warden_scope || 'ALL' } : {}) };
+      const session: Session = { r: u.role, n: u.display_name, e: Date.now() + SESSION_MS, u: u.id, un: u.username, v: u.token_version, cd: !!u.can_decide, sp: u.staff_position || undefined, dp: u.dept || undefined, yr: u.year || undefined, ...(u.role === 'warden' ? { s: u.warden_scope || 'ALL' } : {}) };
       await audit(`${u.display_name} (${u.username})`, 'LOGIN', 'user', { role: u.role });
       return out({ ok: true, role: u.role, scope: u.role === 'warden' ? (u.warden_scope || 'ALL') : 'ALL', name: u.display_name, username: u.username, token: await issueToken(session, tokenSecret), expiresAt: session.e });
     }
@@ -277,7 +277,7 @@ Deno.serve(async (req) => {
     }
     const actor = session.n;
     const canDecide = session.r === 'admin' || session.r === 'warden' || session.r === 'principal' || (session.r === 'official' && !!session.cd);
-    if (action === 'whoami') return out({ ok: true, role: session.r, scope: session.s || 'ALL', name: session.n, expiresAt: session.e, canDecide });
+    if (action === 'whoami') return out({ ok: true, role: session.r, scope: session.s || 'ALL', name: session.n, expiresAt: session.e, canDecide, position: session.sp || '', dept: session.dp || '', year: session.yr || '' });
 
     /* ---------- shared data helpers ---------- */
     const studentFor = async (c: string) => {
@@ -320,10 +320,12 @@ Deno.serve(async (req) => {
         pushMod = m; return m;
       } catch (e) { console.error('web-push unavailable:', e); pushMod = false; return null; }
     };
-    type Viewer = { audience: 'STAFF' | 'STUDENT'; scope?: string; barcode?: string; hostelOnly?: boolean };
+    type Viewer = { audience: 'STAFF' | 'STUDENT'; scope?: string; barcode?: string; hostelOnly?: boolean; uid?: string; positioned?: boolean };
     const notifFilter = (q: any, v: Viewer) => {
       if (v.audience === 'STUDENT') return q.eq('target_type', 'STUDENT').eq('target_barcode', v.barcode);
       q = q.eq('target_type', 'STAFF');
+      if (v.uid) q = v.positioned ? q.eq('target_user', v.uid) : q.or(`and(target_user.is.null,scope_kind.eq.HOSTEL),target_user.eq.${v.uid}`);
+      else q = q.is('target_user', null).eq('scope_kind', 'HOSTEL');
       if (v.hostelOnly) q = q.eq('student_type', 'HOSTEL');   // wardens see hostel students only
       return v.scope && v.scope !== 'ALL' ? q.eq('grp', v.scope) : q;
     };
@@ -347,17 +349,43 @@ Deno.serve(async (req) => {
         }
       }));
     };
-    const subViewer = (s: any): Viewer => (s.audience === 'STUDENT' ? { audience: 'STUDENT', barcode: s.barcode_id } : { audience: 'STAFF', scope: s.scope || 'ALL', hostelOnly: s.role === 'warden' });
+    const subViewer = (s: any): Viewer => (s.audience === 'STUDENT' ? { audience: 'STUDENT', barcode: s.barcode_id } : { audience: 'STAFF', scope: s.scope || 'ALL', hostelOnly: s.role === 'warden', uid: s.user_id || undefined, positioned: !!s.positioned });
     /* Saves the notification, then pushes it to every subscribed phone / computer (with the unread number for the app badge). */
     const notifyStaff = async (grp: string, kind: string, title: string, body: string, requestId: string, studentType = 'HOSTEL') => {
-      await db.from('hostel_notifications').insert({ target_type: 'STAFF', grp, kind, title, body, request_id: requestId, student_type: studentType });
+      await db.from('hostel_notifications').insert({ target_type: 'STAFF', grp, kind, title, body, request_id: requestId, student_type: studentType, scope_kind: 'HOSTEL' });
       const { data: subs } = await db.from('push_subscriptions').select('*').eq('audience', 'STAFF');
-      await pushTo((subs || []).filter((s: any) => (s.scope === 'ALL' || s.scope === grp) && (studentType === 'HOSTEL' || s.role !== 'warden')), async (s) => ({ title, body, url: 'hostel.html', tag: 'req-' + requestId, count: await unreadCount(s.viewer_key, subViewer(s)) }));
+      await pushTo((subs || []).filter((s: any) => !s.positioned && (s.scope === 'ALL' || s.scope === grp) && (studentType === 'HOSTEL' || s.role !== 'warden')), async (s) => ({ title, body, url: 'hostel.html', tag: 'req-' + requestId, count: await unreadCount(s.viewer_key, subViewer(s)) }));
     };
     const notifyStudent = async (barcode: string, kind: string, title: string, body: string, requestId: string) => {
       await db.from('hostel_notifications').insert({ target_type: 'STUDENT', target_barcode: barcode, kind, title, body, request_id: requestId });
       const { data: subs } = await db.from('push_subscriptions').select('*').eq('audience', 'STUDENT').eq('barcode_id', barcode);
       await pushTo(subs || [], async (s) => ({ title, body, url: './', tag: 'req-' + requestId, count: await unreadCount(s.viewer_key, subViewer(s)) }));
+    };
+    /* ---------- college permission routing: class incharge -> HOD -> principal ---------- */
+    const LEVELS = ['CLASS_INCHARGE', 'HOD', 'PRINCIPAL'];
+    const LEVEL_NAME: Record<string, string> = { CLASS_INCHARGE: 'Class incharge', HOD: 'HOD', PRINCIPAL: 'Principal' };
+    const nrm = (v: unknown) => String(v || '').toLowerCase().replace(/\s+/g, ' ').trim();
+    let staffCache: any[] | null = null;
+    const getStaff = async () => {
+      if (staffCache) return staffCache;
+      const { data } = await db.from('app_users').select('id,display_name,role,staff_position,dept,year').eq('enabled', true).in('role', ['official', 'principal']);
+      return (staffCache = data || []);
+    };
+    /* level 1 = class incharge (department + year), 2 = HOD (department), 3 = principal */
+    const staffAt = (staff: any[], level: number, r: { department?: string; year?: string }) => staff.filter((u: any) =>
+      level === 3 ? u.role === 'principal'
+      : level === 2 ? u.role === 'official' && u.staff_position === 'HOD' && nrm(u.dept) === nrm(r.department)
+      : u.role === 'official' && u.staff_position === 'CLASS_INCHARGE' && nrm(u.dept) === nrm(r.department) && nrm(u.year) === nrm(r.year));
+    const firstLevel = (staff: any[], r: any) => { for (let l = 1; l < 3; l++) if (staffAt(staff, l, r).length) return l; return 3; };
+    const nextLevel = (staff: any[], from: number, r: any) => { for (let l = from + 1; l < 3; l++) if (staffAt(staff, l, r).length) return l; return 3; };
+    const routeOf = (staff: any[], r: any) => ({ ci: staffAt(staff, 1, r).map((u: any) => u.display_name), hod: staffAt(staff, 2, r).map((u: any) => u.display_name), principal: staffAt(staff, 3, r).map((u: any) => u.display_name) });
+    /* true = every level must approve in order (Approve & send on). false = each authority may approve directly or send on. */
+    const getChain = async () => !!(await db.from('system_settings').select('value').eq('key', 'approval').maybeSingle()).data?.value?.chainEnabled;
+    const notifyUsers = async (ids: string[], r: any, kind: string, title: string, body: string) => {
+      if (!ids.length) return;
+      await db.from('hostel_notifications').insert(ids.map((id) => ({ target_type: 'STAFF', target_user: id, grp: r.grp, student_type: r.student_type, scope_kind: 'COLLEGE', kind, title, body, request_id: r.id })));
+      const { data: subs } = await db.from('push_subscriptions').select('*').eq('audience', 'STAFF').in('user_id', ids);
+      await pushTo(subs || [], async (s) => ({ title, body, url: 'hostel.html', tag: 'req-' + r.id, count: await unreadCount(s.viewer_key, subViewer(s)) }));
     };
     const shortDT = (v: unknown) => (v ? istDate(v) + ' ' + istTime(v).slice(0, 5) : '');
     const TYPE_LABEL: Record<string, string> = { LEAVE: 'Leave', PERMISSION: 'Permission', OUTING: 'Outing' };
@@ -689,19 +717,48 @@ Deno.serve(async (req) => {
 
     /* ================= HOSTEL REQUESTS: student portal + monitoring by warden / principal / others ================= */
     const viewerKey = session.r === 'student' ? 's:' + session.b : session.u ? 'u:' + session.u : `r:${session.r}:${session.s || 'ALL'}`;
-    const viewer: Viewer = session.r === 'student' ? { audience: 'STUDENT', barcode: session.b } : { audience: 'STAFF', scope, hostelOnly: session.r === 'warden' };
+    const positioned = session.r === 'official' && (session.sp === 'HOD' || session.sp === 'CLASS_INCHARGE');
+    const myLevel = session.r === 'admin' || session.r === 'principal' ? 3 : positioned ? (session.sp === 'HOD' ? 2 : 1) : 0;
+    const viewer: Viewer = session.r === 'student' ? { audience: 'STUDENT', barcode: session.b } : { audience: 'STAFF', scope, hostelOnly: session.r === 'warden', uid: session.u, positioned };
+    const likeEsc = (v: unknown) => String(v || '').trim().replace(/[%_\\]/g, '\\$&');
+    /* what each login may see: warden = hostel requests only; HOD / class incharge = their own department (and year) college requests only */
+    const visible = (q: any) => {
+      if (session.r === 'warden') q = q.eq('permission_scope', 'HOSTEL').eq('student_type', 'HOSTEL');
+      else if (positioned) { q = q.eq('permission_scope', 'COLLEGE').ilike('department', likeEsc(session.dp)); if (session.sp === 'CLASS_INCHARGE') q = q.ilike('year', likeEsc(session.yr)); }
+      return q;
+    };
+    /* the buttons this login may press on a request (single source of truth for the page and for hostelDecide) */
+    const actorOn = (r: any, staff: any[], chain: boolean): { key: string; label: string; cls: string }[] => {
+      const A = (key: string, label: string, cls = '') => ({ key, label, cls });
+      if ((r.permission_scope || 'HOSTEL') === 'HOSTEL') {
+        if (!canDecide || positioned || !inScope(scope, r.grp) || (session.r === 'warden' && r.student_type === 'DAY_SCHOLAR')) return [];
+        return r.status === 'PENDING' ? [A('APPROVED', 'Approve', 'grn'), A('REJECTED', 'Reject', 'red')] : r.status === 'APPROVED' ? [A('CANCELLED', 'Cancel', 'alt')] : r.status === 'OUT' ? [A('COMPLETED', 'Mark returned', 'alt')] : [];
+      }
+      if (!myLevel) return [];
+      if (positioned && !(nrm(r.department) === nrm(session.dp) && (myLevel === 2 || nrm(r.year) === nrm(session.yr)))) return [];
+      if (r.status === 'APPROVED') return [A('CANCELLED', 'Cancel', 'alt')];
+      if (r.status !== 'PENDING') return [];
+      const L = LEVELS.indexOf(r.stage) + 1 || 3;
+      if (!(session.r === 'admin' || (chain ? myLevel === L : myLevel >= L))) return [];
+      if (myLevel === 3) return [A('APPROVED', 'Approve', 'grn'), A('REJECTED', 'Reject', 'red')];
+      const nx = LEVEL_NAME[LEVELS[nextLevel(staff, myLevel, r) - 1]];
+      const fwd = A('FORWARD', chain ? `Approve & send to ${nx}` : `Send to ${nx}`, chain ? 'grn' : '');
+      return chain ? [fwd, A('REJECTED', 'Reject', 'red')] : [A('APPROVED', 'Approve (final)', 'grn'), fwd, A('REJECTED', 'Reject', 'red')];
+    };
     const effType = () => (session.r === 'warden' ? 'HOSTEL' : ['HOSTEL', 'DAY_SCHOLAR'].includes(String(p.studentType)) ? String(p.studentType) : 'ALL');
     const effGroup = () => (scope !== 'ALL' ? scope : ['BOYS', 'GIRLS'].includes(String(p.group)) ? String(p.group) : 'ALL');
     const reqView = (x: any) => ({
-      id: x.id, studentType: x.student_type || 'HOSTEL', type: x.request_type, category: x.category || '', status: x.status, overdue: x.status === 'OUT' && new Date(x.to_at).getTime() < Date.now(),
+      id: x.id, scope: x.permission_scope || 'HOSTEL', stage: x.stage || '', approvals: Array.isArray(x.approvals) ? x.approvals : [], studentType: x.student_type || 'HOSTEL', type: x.request_type, category: x.category || '', status: x.status, overdue: x.status === 'OUT' && new Date(x.to_at).getTime() < Date.now(),
       reg: x.register_no, name: x.student_name, grp: x.grp, dept: x.department, year: x.year, reason: x.reason || '', destination: x.destination || '',
       from: x.from_at, to: x.to_at, parentInformed: !!x.parent_informed, createdAt: x.created_at, decidedBy: x.decided_by || '', decidedRole: x.decided_role || '',
       decisionAt: x.decision_at, remarks: x.decision_remarks || '', actualOut: x.actual_out_at, actualIn: x.actual_in_at,
     });
+    const staffReqView = (r: any, staff: any[], chain: boolean) => ({ ...reqView(r), actions: actorOn(r, staff, chain), route: (r.permission_scope || 'HOSTEL') === 'COLLEGE' ? routeOf(staff, r) : null });
+    const studentReqView = (r: any, staff: any[]) => ({ ...reqView(r), route: (r.permission_scope || 'HOSTEL') === 'COLLEGE' ? routeOf(staff, r) : null });
     const pendingCount = async () => {
       let q = db.from('hostel_requests').select('id', { count: 'exact', head: true }).eq('status', 'PENDING');
       if (scope !== 'ALL') q = q.eq('grp', scope);
-      if (session.r === 'warden') q = q.eq('student_type', 'HOSTEL');
+      q = visible(q);
       return (await q).count || 0;
     };
 
@@ -723,7 +780,7 @@ Deno.serve(async (req) => {
       if (!/^https:\/\//.test(String(sub.endpoint || '')) || !sub.keys?.p256dh || !sub.keys?.auth) return out({ ok: false, message: 'Invalid push subscription.' }, 400);
       const { error } = await db.from('push_subscriptions').upsert({
         endpoint: String(sub.endpoint), p256dh: String(sub.keys.p256dh), auth: String(sub.keys.auth), viewer_key: viewerKey,
-        audience: viewer.audience, role: session.r, scope: viewer.audience === 'STAFF' ? scope : 'ALL', barcode_id: viewer.audience === 'STUDENT' ? session.b : null,
+        user_id: session.u || null, positioned, audience: viewer.audience, role: session.r, scope: viewer.audience === 'STAFF' ? scope : 'ALL', barcode_id: viewer.audience === 'STUDENT' ? session.b : null,
       }, { onConflict: 'endpoint' });
       return out(error ? { ok: false, message: error.message } : { ok: true });
     }
@@ -738,21 +795,25 @@ Deno.serve(async (req) => {
       if (!s) return out({ ok: false, code: 'AUTH', message: 'Student record not found.' }, 401);
       if (action === 'studentMe') {
         const { data } = await db.from('hostel_requests').select('*').eq('barcode_id', s.barcode_id).in('status', ['PENDING', 'APPROVED', 'OUT']).order('from_at').limit(20);
-        return out({ ok: true, student: { name: s.student_name, reg: s.register_no, dept: s.department, year: s.year, hostel: s.hostel_status, group: groupOf(s.gender), type: isHostel(s.hostel_status) ? 'HOSTEL' : 'DAY_SCHOLAR' }, active: (data || []).map(reqView), unread: await unreadCount(viewerKey, viewer) });
+        const staff = await getStaff();
+        return out({ ok: true, student: { name: s.student_name, reg: s.register_no, dept: s.department, year: s.year, hostel: s.hostel_status, group: groupOf(s.gender), type: isHostel(s.hostel_status) ? 'HOSTEL' : 'DAY_SCHOLAR' }, active: (data || []).map((x: any) => studentReqView(x, staff)), route: routeOf(staff, { department: s.department, year: s.year }), chain: await getChain(), unread: await unreadCount(viewerKey, viewer) });
       }
       if (action === 'studentRequests') {
         const { data, error } = await db.from('hostel_requests').select('*').eq('barcode_id', s.barcode_id).order('created_at', { ascending: false }).limit(100);
-        return out(error ? { ok: false, message: error.message } : { ok: true, requests: (data || []).map(reqView) });
+        const staff = await getStaff();
+        return out(error ? { ok: false, message: error.message } : { ok: true, requests: (data || []).map((x: any) => studentReqView(x, staff)) });
       }
       if (action === 'studentApply') {
+        const stype = isHostel(s.hostel_status) ? 'HOSTEL' : 'DAY_SCHOLAR';
+        const pscope = stype === 'DAY_SCHOLAR' ? 'COLLEGE' : String(p.scope || 'HOSTEL').toUpperCase();
+        if (!['HOSTEL', 'COLLEGE'].includes(pscope)) return out({ ok: false, message: 'Choose Hostel permission or College permission.' });
         const type = String(p.type || '').toUpperCase();
         if (!['LEAVE', 'PERMISSION', 'OUTING'].includes(type)) return out({ ok: false, message: 'Choose Leave, Permission or Outing.' });
-        const stype = isHostel(s.hostel_status) ? 'HOSTEL' : 'DAY_SCHOLAR';
-        if (type === 'OUTING' && stype !== 'HOSTEL') return out({ ok: false, message: 'Outing is only for hostel students. Use Leave or Permission.' });
+        if (type === 'OUTING' && pscope !== 'HOSTEL') return out({ ok: false, message: 'Outing is only for hostel permission. Use Leave or Permission.' });
         const reason = String(p.reason || '').trim().slice(0, 300), destination = String(p.destination || '').trim().slice(0, 120), category = String(p.category || '').trim().slice(0, 40);
         const from = Date.parse(String(p.from || '')), to = Date.parse(String(p.to || ''));
         if (reason.length < 5) return out({ ok: false, message: 'Please write the reason (at least 5 characters).' });
-        if (type !== 'PERMISSION' && !destination) return out({ ok: false, message: 'Please enter the destination.' });
+        if (pscope === 'HOSTEL' && type !== 'PERMISSION' && !destination) return out({ ok: false, message: 'Please enter the destination.' });
         if (!from || !to) return out({ ok: false, message: 'Please choose the from and to date/time.' });
         if (from < Date.now() - 15 * 60000) return out({ ok: false, message: 'The start time is already over. Choose a time from now onwards.' });
         if (to <= from) return out({ ok: false, message: 'The return time must be after the start time.' });
@@ -761,26 +822,41 @@ Deno.serve(async (req) => {
         if (type === 'OUTING' && (istDate(new Date(from)) !== istDate(new Date(to)))) return out({ ok: false, message: 'An outing must start and end on the same day. Use Leave for more than one day.' });
         if (type === 'PERMISSION' && hours > 24) return out({ ok: false, message: 'Permission can be for 24 hours at most. Use Leave for longer.' });
         if (type === 'LEAVE' && hours > 30 * 24) return out({ ok: false, message: 'Leave can be for 30 days at most.' });
-        const { data: open } = await db.from('hostel_requests').select('id,status,from_at,to_at').eq('barcode_id', s.barcode_id).in('status', ['PENDING', 'APPROVED', 'OUT']);
-        if ((open || []).filter((x: any) => x.status === 'PENDING').length >= 5) return out({ ok: false, message: 'You already have 5 requests waiting. Wait for a decision or cancel one.' });
-        if ((open || []).some((x: any) => Date.parse(x.from_at) < to && Date.parse(x.to_at) > from)) return out({ ok: false, message: 'You already have a request for this time. Cancel it first if you want to change it.' });
+        const { data: open0 } = await db.from('hostel_requests').select('id,status,from_at,to_at,permission_scope').eq('barcode_id', s.barcode_id).in('status', ['PENDING', 'APPROVED', 'OUT']);
+        const open = (open0 || []).filter((x: any) => (x.permission_scope || 'HOSTEL') === pscope);
+        if (open.filter((x: any) => x.status === 'PENDING').length >= 5) return out({ ok: false, message: 'You already have 5 requests waiting. Wait for a decision or cancel one.' });
+        if (open.some((x: any) => Date.parse(x.from_at) < to && Date.parse(x.to_at) > from)) return out({ ok: false, message: 'You already have a request for this time. Cancel it first if you want to change it.' });
+        const staff = await getStaff();
+        const lvl = pscope === 'COLLEGE' ? firstLevel(staff, s) : 0;
         const row = {
           id: 'HR-' + crypto.randomUUID().slice(0, 8).toUpperCase(), barcode_id: s.barcode_id, register_no: s.register_no, student_name: s.student_name, gender: s.gender, grp: groupOf(s.gender),
-          department: s.department, year: s.year, student_type: stype, request_type: type, category, reason, destination, from_at: new Date(from).toISOString(), to_at: new Date(to).toISOString(), parent_informed: !!p.parentInformed,
+          department: s.department, year: s.year, student_type: stype, permission_scope: pscope, stage: pscope === 'HOSTEL' ? 'WARDEN' : LEVELS[lvl - 1], approvals: [],
+          request_type: type, category, reason, destination, from_at: new Date(from).toISOString(), to_at: new Date(to).toISOString(), parent_informed: !!p.parentInformed,
         };
         const { data, error } = await db.from('hostel_requests').insert(row).select().single();
-        if (error) return out({ ok: false, message: error.message + ' (Run supabase/migrations/202612170001_hostel_requests.sql first.)' });
-        await audit('student:' + s.register_no, 'HOSTEL_REQUEST_CREATED', row.id, { type });
-        background(notifyStaff(row.grp, 'NEW_REQUEST', `New ${TYPE_LABEL[type]} request`, `${s.student_name} (${s.register_no})${stype === 'HOSTEL' ? '' : ' · Day scholar'} · ${shortDT(row.from_at)} to ${shortDT(row.to_at)}`, row.id, stype));
-        return out({ ok: true, request: reqView(data) });
+        if (error) return out({ ok: false, message: error.message + ' (Run supabase/migrations/202612200001_college_permissions.sql first.)' });
+        await audit('student:' + s.register_no, 'HOSTEL_REQUEST_CREATED', row.id, { type, scope: pscope });
+        const when = `${shortDT(row.from_at)} to ${shortDT(row.to_at)}`;
+        let warn = '';
+        if (pscope === 'HOSTEL') background(notifyStaff(row.grp, 'NEW_REQUEST', `New ${TYPE_LABEL[type]} request`, `${s.student_name} (${s.register_no}) · ${when}`, row.id, stype));
+        else {
+          const ids = staffAt(staff, lvl, row).map((u: any) => u.id);
+          if (!ids.length) warn = 'No approver is assigned for your department yet. Please contact the office.';
+          background(notifyUsers(ids, row, 'NEW_REQUEST', `New ${TYPE_LABEL[type]} request (college)`, `${s.student_name} (${s.register_no}) · ${s.department} ${s.year} · ${when}`));
+        }
+        return out({ ok: true, warn, request: studentReqView(data, staff) });
       }
       if (action === 'studentCancel') {
         const { data: r } = await db.from('hostel_requests').select('*').eq('id', String(p.requestId || '')).eq('barcode_id', s.barcode_id).maybeSingle();
         if (!r) return out({ ok: false, message: 'Request not found.' });
         if (!['PENDING', 'APPROVED'].includes(r.status)) return out({ ok: false, message: `This request is already ${r.status}, so it cannot be cancelled.` });
-        await db.from('hostel_requests').update({ status: 'CANCELLED', updated_at: nowISO(), decided_by: 'Student', decided_role: 'student', decision_at: nowISO() }).eq('id', r.id);
+        await db.from('hostel_requests').update({ status: 'CANCELLED', stage: null, updated_at: nowISO(), decided_by: 'Student', decided_role: 'student', decision_at: nowISO() }).eq('id', r.id);
         await audit('student:' + s.register_no, 'HOSTEL_REQUEST_CANCELLED', r.id, {});
-        if (r.status === 'APPROVED') background(notifyStaff(r.grp, 'CANCELLED', 'Request cancelled by student', `${s.student_name} cancelled an approved ${TYPE_LABEL[r.request_type]} request.`, r.id, r.student_type));
+        if (r.status === 'APPROVED') {
+          const msg = `${s.student_name} cancelled an approved ${TYPE_LABEL[r.request_type]} request.`;
+          if ((r.permission_scope || 'HOSTEL') === 'HOSTEL') background(notifyStaff(r.grp, 'CANCELLED', 'Request cancelled by student', msg, r.id, r.student_type));
+          else { const staff = await getStaff(); background(notifyUsers([1, 2].flatMap((l) => staffAt(staff, l, r)).map((u: any) => u.id), r, 'CANCELLED', 'Request cancelled by student', msg)); }
+        }
         return out({ ok: true });
       }
       if (action === 'studentChangePassword') {
@@ -797,16 +873,18 @@ Deno.serve(async (req) => {
 
     /* ----- monitoring: warden, principal, other authorities, admin ----- */
     if (action === 'hostelOverview') {
-      const g = effGroup();
-      const studs = (await hostelStudents()).filter((x: any) => g === 'ALL' || groupOf(x.gender) === g);
-      let q = db.from('hostel_requests').select('status,request_type,to_at').in('status', ['PENDING', 'APPROVED', 'OUT']).limit(5000);
+      const g = effGroup(), staff = await getStaff(), chain = await getChain();
+      let q = db.from('hostel_requests').select('id,status,stage,request_type,to_at,permission_scope,student_type,grp,department,year').in('status', ['PENDING', 'APPROVED', 'OUT']).limit(5000);
       if (g !== 'ALL') q = q.eq('grp', g);
       if (effType() !== 'ALL') q = q.eq('student_type', effType());
-      const { data, error } = await q; if (error) return out({ ok: false, message: error.message + ' (Run supabase/migrations/202612180001_hostel_requests.sql first.)' });
+      if (['HOSTEL', 'COLLEGE'].includes(String(p.permScope))) q = q.eq('permission_scope', String(p.permScope));
+      const { data, error } = await visible(q); if (error) return out({ ok: false, message: error.message + ' (Run supabase/migrations/202612200001_college_permissions.sql first.)' });
       const rows = data || [], now = Date.now();
+      const studs = positioned ? [] : (await hostelStudents()).filter((x: any) => g === 'ALL' || groupOf(x.gender) === g);
       return out({
-        ok: true, canDecide, hostelStudents: studs.length,
+        ok: true, canDecide, positioned, position: session.sp || '', chain, hostelStudents: studs.length,
         pending: rows.filter((x: any) => x.status === 'PENDING').length,
+        mine: rows.filter((x: any) => x.status === 'PENDING' && actorOn(x, staff, chain).some((a) => a.key === 'APPROVED' || a.key === 'FORWARD')).length,
         approved: rows.filter((x: any) => x.status === 'APPROVED' && new Date(x.to_at).getTime() >= now).length,
         out: rows.filter((x: any) => x.status === 'OUT').length,
         onLeave: rows.filter((x: any) => x.status === 'OUT' && x.request_type === 'LEAVE').length,
@@ -814,23 +892,29 @@ Deno.serve(async (req) => {
       });
     }
     if (action === 'hostelRequests') {
-      const g = effGroup(), st = String(p.status || ''), ty = String(p.type || '').toUpperCase();
+      const g = effGroup(), st = String(p.status || ''), ty = String(p.type || '').toUpperCase(), staff = await getStaff(), chain = await getChain();
       let q = db.from('hostel_requests').select('*').order('created_at', { ascending: false }).limit(1000);
       if (g !== 'ALL') q = q.eq('grp', g);
       if (effType() !== 'ALL') q = q.eq('student_type', effType());
+      if (['HOSTEL', 'COLLEGE'].includes(String(p.permScope))) q = q.eq('permission_scope', String(p.permScope));
       if (p.dept) q = q.eq('department', String(p.dept));
       if (p.year) q = q.eq('year', String(p.year));
       if (['LEAVE', 'PERMISSION', 'OUTING'].includes(ty)) q = q.eq('request_type', ty);
       if (st === 'OVERDUE') q = q.eq('status', 'OUT').lt('to_at', nowISO());
+      else if (st === 'MINE') q = q.eq('status', 'PENDING');
       else if (st) q = q.eq('status', st);
       if (DATE_RE.test(String(p.fromDate || ''))) q = q.gte('to_at', `${p.fromDate}T00:00:00+05:30`);
       if (DATE_RE.test(String(p.toDate || ''))) q = q.lt('from_at', new Date(Date.parse(`${p.toDate}T00:00:00+05:30`) + 86400000).toISOString());
       const term = String(p.q || '').replace(/[%,()*]/g, ' ').trim();
       if (term) q = q.or(`student_name.ilike.%${term}%,register_no.ilike.%${term}%`);
-      const { data, error } = await q;
-      return out(error ? { ok: false, message: error.message + ' (Run supabase/migrations/202612170001_hostel_requests.sql first.)' } : { ok: true, canDecide, requests: (data || []).map(reqView) });
+      const { data, error } = await visible(q);
+      if (error) return out({ ok: false, message: error.message + ' (Run supabase/migrations/202612200001_college_permissions.sql first.)' });
+      let rows = (data || []).map((r: any) => staffReqView(r, staff, chain));
+      if (st === 'MINE') rows = rows.filter((r: any) => r.actions.some((a: any) => a.key === 'APPROVED' || a.key === 'FORWARD'));
+      return out({ ok: true, canDecide, chain, positioned, position: session.sp || '', requests: rows });
     }
     if (action === 'hostelMovements') {
+      if (positioned) return out({ ok: true, day: indiaDay(), outNow: [], events: [] });
       const day = DATE_RE.test(String(p.date || '')) ? String(p.date) : indiaDay(), g = effGroup();
       const logs = (await fetchAll(() => db.from('gate_logs').select('id,timestamp,barcode_id,register_no,student_name,gender,department,year,direction,gate,scanned_by,method').eq('scan_day', day).ilike('hostel_status', '%hostel%').order('timestamp', { ascending: false }).order('id'), 20000))
         .filter((x: any) => g === 'ALL' || groupOf(x.gender) === g);
@@ -844,24 +928,35 @@ Deno.serve(async (req) => {
       return out({ ok: true, day, outNow: [...outNow.values()], events: logs.map((x: any) => ({ time: istTime(x.timestamp), reg: x.register_no, name: x.student_name, grp: groupOf(x.gender), dept: x.department, year: x.year, direction: x.direction, gate: x.gate, by: x.scanned_by })) });
     }
     if (action === 'hostelDecide') {
-      if (!canDecide) return out({ ok: false, message: 'Your login can view requests but cannot approve or reject them.' }, 403);
       const status = String(p.status || ''), remarks = String(p.remarks || '').trim().slice(0, 300);
-      if (!['APPROVED', 'REJECTED', 'CANCELLED', 'COMPLETED'].includes(status)) return out({ ok: false, message: 'Invalid decision.' });
+      if (!['APPROVED', 'REJECTED', 'FORWARD', 'CANCELLED', 'COMPLETED'].includes(status)) return out({ ok: false, message: 'Invalid decision.' });
       const { data: r } = await db.from('hostel_requests').select('*').eq('id', String(p.requestId || '')).maybeSingle();
       if (!r) return out({ ok: false, message: 'Request not found.' });
-      if (!inScope(scope, r.grp) || (session.r === 'warden' && r.student_type === 'DAY_SCHOLAR')) return out({ ok: false, message: 'This student is not in your hostel.' }, 403);
-      const next: Record<string, string[]> = { PENDING: ['APPROVED', 'REJECTED', 'CANCELLED'], APPROVED: ['CANCELLED'], OUT: ['COMPLETED'] };
-      if (!(next[r.status] || []).includes(status)) return out({ ok: false, message: `This request is already ${r.status}; it cannot be set to ${status}.` });
+      const staff = await getStaff(), chain = await getChain();
+      if (!actorOn(r, staff, chain).some((a) => a.key === status)) return out({ ok: false, message: 'You cannot do this on this request. It may already be decided, or it is waiting for another level, or it is not for your department / hostel.' }, 403);
       if (status === 'REJECTED' && remarks.length < 3) return out({ ok: false, message: 'Please write a short reason for rejecting.' });
-      const patch: any = { status, decided_by: actor, decided_role: session.r, decision_at: nowISO(), decision_remarks: remarks || r.decision_remarks || null, updated_at: nowISO() };
-      if (status === 'COMPLETED') patch.actual_in_at = nowISO();
+      const now = nowISO(), college = (r.permission_scope || 'HOSTEL') === 'COLLEGE';
+      const lvlKey = college ? (LEVELS[myLevel - 1] || 'PRINCIPAL') : session.r.toUpperCase();
+      const trail = (act: string) => [...(Array.isArray(r.approvals) ? r.approvals : []), { level: lvlKey, by: actor, role: session.r, at: now, action: act, remarks }];
+      const T = TYPE_LABEL[r.request_type], when = `${shortDT(r.from_at)} to ${shortDT(r.to_at)}`;
+      if (status === 'FORWARD') {
+        const nl = nextLevel(staff, myLevel, r), ids = staffAt(staff, nl, r).map((u: any) => u.id);
+        const { error } = await db.from('hostel_requests').update({ stage: LEVELS[nl - 1], approvals: trail('FORWARDED'), updated_at: now }).eq('id', r.id).eq('status', 'PENDING');
+        if (error) return out({ ok: false, message: error.message });
+        await audit(actor, 'HOSTEL_REQUEST_FORWARD', r.id, { student: r.register_no, to: LEVELS[nl - 1] });
+        background(notifyUsers(ids, r, 'NEW_REQUEST', `${T} request for approval`, `${r.student_name} (${r.register_no}) · ${r.department} ${r.year} · ${when}. Approved by ${actor}${remarks ? ': ' + remarks : ''}.`));
+        background(notifyStudent(r.barcode_id, 'FORWARD', `⏩ ${T} request moved forward`, `${LEVEL_NAME[lvlKey] || lvlKey} ${actor} approved. Now waiting for ${LEVEL_NAME[LEVELS[nl - 1]]}.`, r.id));
+        return out({ ok: true, status: 'FORWARD' });
+      }
+      const patch: any = { status, stage: null, decided_by: actor, decided_role: session.r, decision_at: now, decision_remarks: remarks || r.decision_remarks || null, updated_at: now };
+      if (status === 'APPROVED' || status === 'REJECTED') patch.approvals = trail(status);
+      if (status === 'COMPLETED') patch.actual_in_at = now;
       const { error } = await db.from('hostel_requests').update(patch).eq('id', r.id);
       if (error) return out({ ok: false, message: error.message });
       await audit(actor, 'HOSTEL_REQUEST_' + status, r.id, { student: r.register_no, type: r.request_type });
-      const T = TYPE_LABEL[r.request_type], when = `${shortDT(r.from_at)} to ${shortDT(r.to_at)}`;
       const msg: Record<string, [string, string]> = {
-        APPROVED: [`✅ ${T} approved`, `${when}. Approved by ${actor}.${remarks ? ' Note: ' + remarks : ''}`],
-        REJECTED: [`❌ ${T} rejected`, `${when}. Reason: ${remarks}`],
+        APPROVED: [`✅ ${T} approved`, `${when}. Approved by ${actor}${college ? ' (' + (LEVEL_NAME[lvlKey] || lvlKey) + ')' : ''}.${remarks ? ' Note: ' + remarks : ''}`],
+        REJECTED: [`❌ ${T} rejected`, `${when}. Rejected by ${actor}. Reason: ${remarks}`],
         CANCELLED: [`${T} cancelled`, `${when}. Cancelled by ${actor}.${remarks ? ' Note: ' + remarks : ''}`],
         COMPLETED: [`${T} closed`, `Marked as returned by ${actor}.`],
       };
@@ -880,6 +975,20 @@ Deno.serve(async (req) => {
       if (error) return out({ ok: false, message: error.message });
       await audit(actor, 'STUDENT_LOGIN_SET', s.barcode_id, { student: s.register_no });
       return out({ ok: true, name: s.student_name });
+    }
+
+    if (action === 'getApproval') return out({ ok: true, chainEnabled: await getChain() });
+    if (action === 'saveApproval') {
+      const { error } = await db.from('system_settings').upsert({ key: 'approval', value: { chainEnabled: !!p.chainEnabled } });
+      if (error) return out({ ok: false, message: error.message });
+      await audit(actor, 'APPROVAL_SETTING', 'chain', { chainEnabled: !!p.chainEnabled });
+      return out({ ok: true });
+    }
+    if (action === 'listDeptYears') {
+      const rows = await fetchAll(() => db.from('students').select('barcode_id,department,year').order('barcode_id'), 30000);
+      const d = new Set<string>(), y = new Set<string>();
+      rows.forEach((x: any) => { if (x.department) d.add(String(x.department).trim()); if (x.year) y.add(String(x.year).trim()); });
+      return out({ ok: true, depts: [...d].sort(), years: [...y].sort() });
     }
 
     /* ================= LIBRARY: reader / borrow / return ================= */
@@ -994,7 +1103,7 @@ Deno.serve(async (req) => {
     /* ================= USER ACCOUNTS + ACTIVITY LOG (admin only) ================= */
     const USER_RE = /^[a-z0-9._-]{3,30}$/;
     const userView = (x: any) => ({
-      id: x.id, username: x.username, canDecide: !!x.can_decide, displayName: x.display_name, role: x.role, scope: x.warden_scope || '', enabled: x.enabled,
+      id: x.id, username: x.username, canDecide: !!x.can_decide, position: x.staff_position || '', dept: x.dept || '', year: x.year || '', displayName: x.display_name, role: x.role, scope: x.warden_scope || '', enabled: x.enabled,
       createdAt: x.created_at, createdBy: x.created_by || '', lastLoginAt: x.last_login_at,
       locked: !!(x.locked_until && new Date(x.locked_until).getTime() > Date.now()),
     });
@@ -1017,7 +1126,13 @@ Deno.serve(async (req) => {
       const wScope = role === 'warden' ? String(p.scope || 'ALL') : null;
       if (role === 'warden' && !['ALL', 'BOYS', 'GIRLS'].includes(wScope!)) return out({ ok: false, message: 'Choose the hostel for the warden.' });
       const pwErr = pwProblem(password); if (pwErr) return out({ ok: false, message: pwErr });
-      const { data, error } = await db.from('app_users').insert({ username, display_name: displayName, role, warden_scope: wScope, password_hash: await hashPassword(password), can_decide: role === 'official' ? !!p.canDecide : false, created_by: actor }).select().single();
+      let sp: string | null = null, dp: string | null = null, yr: string | null = null;
+      if (role === 'official') {
+        sp = ['HOD', 'CLASS_INCHARGE', 'OTHER'].includes(String(p.position)) ? String(p.position) : 'OTHER';
+        if (sp !== 'OTHER') { dp = String(p.dept || '').trim().slice(0, 80); if (!dp) return out({ ok: false, message: 'Choose the department.' }); }
+        if (sp === 'CLASS_INCHARGE') { yr = String(p.year || '').trim().slice(0, 40); if (!yr) return out({ ok: false, message: 'Choose the year for the class incharge.' }); }
+      }
+      const { data, error } = await db.from('app_users').insert({ username, display_name: displayName, role, warden_scope: wScope, password_hash: await hashPassword(password), can_decide: role === 'official' ? !!p.canDecide : false, staff_position: sp, dept: dp, year: yr, created_by: actor }).select().single();
       if (error) return out({ ok: false, message: /duplicate|unique/i.test(error.message) ? 'This username already exists.' : error.message + tableHint });
       userCache = { at: 0, map: null };
       await audit(actor, 'USER_CREATED', username, { role, scope: wScope });
@@ -1036,6 +1151,14 @@ Deno.serve(async (req) => {
       if (newRole !== u.role || newScope !== (u.warden_scope || null)) { patch.role = newRole; patch.warden_scope = newScope; changes.push('role'); bump = true; }
       if (p.enabled !== undefined && !!p.enabled !== u.enabled) { patch.enabled = !!p.enabled; changes.push(p.enabled ? 'enabled' : 'disabled'); bump = true; }
       if (newRole === 'official' && p.canDecide !== undefined && !!p.canDecide !== !!u.can_decide) { patch.can_decide = !!p.canDecide; changes.push('approval right'); bump = true; }
+      if (newRole === 'official') {
+        const nsp = ['HOD', 'CLASS_INCHARGE', 'OTHER'].includes(String(p.position !== undefined ? p.position : u.staff_position)) ? String(p.position !== undefined ? p.position : u.staff_position) : 'OTHER';
+        const ndp = nsp !== 'OTHER' ? String(p.dept !== undefined ? p.dept : (u.dept || '')).trim().slice(0, 80) : null;
+        const nyr = nsp === 'CLASS_INCHARGE' ? String(p.year !== undefined ? p.year : (u.year || '')).trim().slice(0, 40) : null;
+        if (nsp !== 'OTHER' && !ndp) return out({ ok: false, message: 'Choose the department.' });
+        if (nsp === 'CLASS_INCHARGE' && !nyr) return out({ ok: false, message: 'Choose the year for the class incharge.' });
+        if (nsp !== (u.staff_position || 'OTHER') || (ndp || null) !== (u.dept || null) || (nyr || null) !== (u.year || null)) { patch.staff_position = nsp; patch.dept = ndp; patch.year = nyr; changes.push('position'); bump = true; }
+      } else if (u.staff_position || u.dept || u.year) { patch.staff_position = null; patch.dept = null; patch.year = null; }
       if (u.id === session.u && ((patch.enabled === false) || (patch.role && patch.role !== 'admin'))) return out({ ok: false, message: 'You cannot disable or demote your own account.' });
       if (p.password) { const pw = String(p.password); const pwErr = pwProblem(pw); if (pwErr) return out({ ok: false, message: pwErr }); patch.password_hash = await hashPassword(pw); patch.failed_count = 0; patch.locked_until = null; changes.push('password reset'); bump = true; }
       if (p.unlock) { patch.failed_count = 0; patch.locked_until = null; changes.push('unlocked'); }

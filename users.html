@@ -23,11 +23,18 @@ table{border-collapse:collapse;width:100%}th,td{padding:8px 9px;border-bottom:1p
   <div class="tabs" id="tabs"><button class="tab on" data-t="users">Users</button><button class="tab" data-t="audit">Login and activity log</button><button class="tab" data-t="scans">Gate logs by user</button></div>
 
   <div id="pg-users">
+    <div class="card"><h2>🔁 College permission approval mode</h2>
+      <div class="small">College permission goes to the student's <b>class incharge</b>, then <b>HOD</b>, then <b>principal</b> (a level with nobody assigned is skipped).</div>
+      <label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="chainOn" style="width:auto"> Every level must approve, one after another (otherwise a class incharge or HOD may also approve directly)</label>
+      <div style="margin-top:8px"><button class="b" id="chainSave">Save approval mode</button> <span class="small" id="chainMsg"></span></div></div>
     <div class="card"><h2>➕ Create a login</h2>
       <div class="grid">
         <div><label>Full name</label><input id="cName" placeholder="e.g. Murugan (Security)"></div>
         <div><label>Username (small letters, no spaces)</label><input id="cUser" placeholder="e.g. murugan" autocapitalize="none" spellcheck="false"></div>
-        <div><label>Role</label><select id="cRole"><option value="staff">Staff - scanner, security desk, reports, student master</option><option value="warden">Warden - warden dashboard and hostel monitoring</option><option value="principal">Principal - hostel monitoring (can approve)</option><option value="official">Other authority (HOD / dean / director) - hostel monitoring</option><option value="librarian">Librarian - library page</option><option value="admin">Admin - everything</option></select></div>
+        <div><label>Role</label><select id="cRole"><option value="staff">Staff - scanner, security desk, reports, student master</option><option value="warden">Warden - warden dashboard and hostel monitoring</option><option value="principal">Principal - hostel monitoring (can approve)</option><option value="official">HOD / Class incharge / other authority - student requests</option><option value="librarian">Librarian - library page</option><option value="admin">Admin - everything</option></select></div>
+        <div id="cPosBox" class="hidden"><label>Position</label><select id="cPos"><option value="CLASS_INCHARGE">Class incharge (their department + year)</option><option value="HOD">HOD (their department)</option><option value="OTHER">Other authority (no department)</option></select></div>
+        <div id="cDeptBox" class="hidden"><label>Department</label><select id="cDept"></select></div>
+        <div id="cYearBox" class="hidden"><label>Year / class</label><select id="cYear"></select></div>
         <div id="cDecideBox" class="hidden"><label><input type="checkbox" id="cDecide" style="width:auto"> Can approve / reject requests (otherwise view only)</label></div>
         <div id="cScopeBox" class="hidden"><label>Warden of</label><select id="cScope"><option value="ALL">All hostels</option><option value="BOYS">Boys hostel</option><option value="GIRLS">Girls hostel</option></select></div>
         <div><label>Password (minimum 8 characters)</label><div class="row"><div><input id="cPass" type="text" autocomplete="off" placeholder="Type or generate"></div><button class="b alt" id="cGen" type="button">Generate</button></div></div>
@@ -72,7 +79,10 @@ table{border-collapse:collapse;width:100%}th,td{padding:8px 9px;border-bottom:1p
   <div class="grid" style="grid-template-columns:1fr">
     <div><label>Full name</label><input id="eName"></div>
     <div><label>Role</label><select id="eRole"><option value="staff">Staff</option><option value="warden">Warden</option><option value="principal">Principal</option><option value="official">Other authority</option><option value="librarian">Librarian</option><option value="admin">Admin</option></select></div>
-    <div id="eDecideBox" class="hidden"><label><input type="checkbox" id="eDecide" style="width:auto"> Can approve / reject requests</label></div>
+    <div id="ePosBox" class="hidden"><label>Position</label><select id="ePos"><option value="CLASS_INCHARGE">Class incharge (their department + year)</option><option value="HOD">HOD (their department)</option><option value="OTHER">Other authority (no department)</option></select></div>
+        <div id="eDeptBox" class="hidden"><label>Department</label><select id="eDept"></select></div>
+        <div id="eYearBox" class="hidden"><label>Year / class</label><select id="eYear"></select></div>
+        <div id="eDecideBox" class="hidden"><label><input type="checkbox" id="eDecide" style="width:auto"> Can approve / reject requests</label></div>
     <div id="eScopeBox" class="hidden"><label>Warden of</label><select id="eScope"><option value="ALL">All hostels</option><option value="BOYS">Boys hostel</option><option value="GIRLS">Girls hostel</option></select></div>
     <div><label><input type="checkbox" id="eEnabled" style="width:auto"> Account active (untick to block login)</label></div>
     <div id="eLockBox" class="hidden"><label><input type="checkbox" id="eUnlock" style="width:auto"> Unlock this account (too many wrong passwords)</label></div>
@@ -100,6 +110,14 @@ function gen() { const c = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456
 $('cGen').onclick = () => { $('cPass').value = gen(); }; $('eGen').onclick = () => { $('ePass').value = gen(); };
 $('cRole').onchange = () => { $('cScopeBox').classList.toggle('hidden', $('cRole').value !== 'warden'); $('cDecideBox').classList.toggle('hidden', $('cRole').value !== 'official'); };
 $('eRole').onchange = () => { $('eScopeBox').classList.toggle('hidden', $('eRole').value !== 'warden'); $('eDecideBox').classList.toggle('hidden', $('eRole').value !== 'official'); };
+const POSL = { HOD: 'HOD', CLASS_INCHARGE: 'Class incharge', OTHER: 'Other authority' };
+let DEPTS = [], YEARS = [];
+async function loadDY() { const r = await call('listDeptYears'); if (r.ok) { DEPTS = r.depts; YEARS = r.years; } ['c', 'e'].forEach(p => { $(p + 'Dept').innerHTML = DEPTS.map(d => `<option>${esc(d)}</option>`).join(''); $(p + 'Year').innerHTML = YEARS.map(d => `<option>${esc(d)}</option>`).join(''); }); }
+function posUi(p) { const off = $(p + 'Role').value === 'official', pos = $(p + 'Pos').value; $(p + 'PosBox').classList.toggle('hidden', !off); $(p + 'DeptBox').classList.toggle('hidden', !off || pos === 'OTHER'); $(p + 'YearBox').classList.toggle('hidden', !off || pos !== 'CLASS_INCHARGE'); $(p + 'DecideBox').classList.toggle('hidden', !off || pos !== 'OTHER'); }
+['c', 'e'].forEach(p => { $(p + 'Role').addEventListener('change', () => posUi(p)); $(p + 'Pos').addEventListener('change', () => posUi(p)); });
+async function loadChain() { const r = await call('getApproval'); if (r.ok) $('chainOn').checked = !!r.chainEnabled; }
+$('chainSave').onclick = async () => { const r = await call('saveApproval', { chainEnabled: $('chainOn').checked }); $('chainMsg').textContent = r.ok ? 'Saved.' : (r.message || 'Could not save.'); };
+loadDY(); loadChain();
 const note = (id, t, cls) => { $(id).innerHTML = t ? '<div class="msg ' + (cls || '') + '">' + t + '</div>' : ''; };
 
 async function loadUsers() {
@@ -107,11 +125,11 @@ async function loadUsers() {
   if (!r.ok) { $('uBody').innerHTML = '<tr><td colspan="8"><div class="msg err">' + esc(r.message || 'Could not load users') + '</div></td></tr>'; return; }
   USERS = r.users; ME = r.me;
   $('userList').innerHTML = USERS.map(u => '<option value="' + esc(u.displayName) + '">' + esc(u.username) + '</option>').join('');
-  $('uBody').innerHTML = USERS.map(u => `<tr><td><b>${esc(u.displayName)}</b>${u.id === ME ? ' <span class="small">(you)</span>' : ''}</td><td>${esc(u.username)}</td><td><span class="badge role">${RL[u.role]}</span></td><td>${u.role === 'warden' ? SC[u.scope] || 'All hostels' : '-'}</td>` +
+  $('uBody').innerHTML = USERS.map(u => `<tr><td><b>${esc(u.displayName)}</b>${u.id === ME ? ' <span class="small">(you)</span>' : ''}</td><td>${esc(u.username)}</td><td><span class="badge role">${RL[u.role]}</span></td><td>${u.role === 'warden' ? SC[u.scope] || 'All hostels' : u.role === 'official' && u.position ? esc(POSL[u.position] + (u.dept ? ' · ' + u.dept : '') + (u.year ? ' · ' + u.year : '')) : '-'}</td>` +
     `<td>${u.locked ? '<span class="badge lock">Locked</span>' : u.enabled ? '<span class="badge ok">Active</span>' : '<span class="badge off">Disabled</span>'}</td><td>${esc(fmt(u.lastLoginAt))}</td><td>${esc(u.createdBy)}</td><td><button class="b sm" data-edit="${esc(u.id)}">Edit</button></td></tr>`).join('') || '<tr><td colspan="8">No personal logins yet. Create the first one above.</td></tr>';
 }
 $('cSave').onclick = async () => {
-  const body = { username: $('cUser').value.trim(), displayName: $('cName').value.trim(), role: $('cRole').value, scope: $('cScope').value, canDecide: $('cDecide').checked, password: $('cPass').value };
+  const body = { username: $('cUser').value.trim(), displayName: $('cName').value.trim(), role: $('cRole').value, scope: $('cScope').value, canDecide: $('cDecide').checked, position: $('cPos').value, dept: $('cDept').value, year: $('cYear').value, password: $('cPass').value };
   if (!body.displayName || !body.username || !body.password) return note('cMsg', 'Please fill name, username and password.', 'err');
   $('cSave').disabled = true; const r = await call('createUser', body); $('cSave').disabled = false;
   if (!r.ok) return note('cMsg', esc(r.message || 'Could not create.'), 'err');
@@ -123,13 +141,13 @@ document.addEventListener('click', e => { const b = e.target.closest('[data-edit
 function openEdit(id) {
   editing = USERS.find(u => u.id === id); if (!editing) return;
   $('eTitle').textContent = editing.displayName + ' (' + editing.username + ')'; $('eName').value = editing.displayName; $('eRole').value = editing.role; $('eScope').value = editing.scope || 'ALL';
-  $('eScopeBox').classList.toggle('hidden', editing.role !== 'warden'); $('eDecideBox').classList.toggle('hidden', editing.role !== 'official'); $('eDecide').checked = !!editing.canDecide; $('eEnabled').checked = editing.enabled; $('ePass').value = ''; $('eUnlock').checked = false;
+  $('eScopeBox').classList.toggle('hidden', editing.role !== 'warden'); $('eDecideBox').classList.toggle('hidden', editing.role !== 'official'); $('eDecide').checked = !!editing.canDecide; $('ePos').value = editing.position || 'OTHER'; if (editing.dept) $('eDept').value = editing.dept; if (editing.year) $('eYear').value = editing.year; posUi('e'); $('eEnabled').checked = editing.enabled; $('ePass').value = ''; $('eUnlock').checked = false;
   $('eLockBox').classList.toggle('hidden', !editing.locked); $('eMsg').textContent = ''; $('eDelete').style.display = editing.id === ME ? 'none' : ''; $('mbg').style.display = 'flex';
 }
 $('eCancel').onclick = () => { $('mbg').style.display = 'none'; };
 $('mbg').onclick = e => { if (e.target === $('mbg')) $('mbg').style.display = 'none'; };
 $('eSave').onclick = async () => {
-  const body = { id: editing.id, displayName: $('eName').value.trim(), role: $('eRole').value, scope: $('eScope').value, canDecide: $('eDecide').checked, enabled: $('eEnabled').checked, unlock: $('eUnlock').checked };
+  const body = { id: editing.id, displayName: $('eName').value.trim(), role: $('eRole').value, scope: $('eScope').value, canDecide: $('eDecide').checked, position: $('ePos').value, dept: $('eDept').value, year: $('eYear').value, enabled: $('eEnabled').checked, unlock: $('eUnlock').checked };
   if ($('ePass').value) body.password = $('ePass').value;
   $('eSave').disabled = true; $('eMsg').textContent = 'Saving…'; const r = await call('updateUser', body); $('eSave').disabled = false;
   if (!r.ok) { $('eMsg').textContent = r.message || 'Could not save.'; return; }

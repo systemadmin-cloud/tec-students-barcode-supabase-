@@ -24,3 +24,8 @@ Android Chrome: works directly. iPhone: Share -> Add to Home Screen, open from t
 
 ## Library (library.html)
 Run `supabase/migrations/202612190001_library.sql`, deploy `tec-api` again. In Users & activity create a user with role **Librarian**; they log in at `/library.html`. Principal / other authorities can open it view-only.
+
+## College permission (class incharge -> HOD -> principal)
+Run `supabase/migrations/202612200001_college_permissions.sql`, deploy `tec-api` again.
+- Users & activity: role "HOD / Class incharge / other authority" -> choose position, department (and year for class incharge). Admin sets the approval mode there (all levels in order, or approve directly / send on).
+- Students: hostel students choose Hostel permission or College permission; day scholars get College permission only. HOD / class incharge log in at /hostel.html and see only their own department / year.
